@@ -73,6 +73,8 @@
         <Style x:Key="FileCellStyle" TargetType="DataGridCell">
             <Setter Property="FocusVisualStyle" Value="{x:Null}" />
             <Setter Property="Background" Value="Transparent" />
+            <!-- Our own text color; never the theme's selected/inactive-selection text color -->
+            <Setter Property="Foreground" Value="{DynamicResource BilboText}" />
             <Setter Property="BorderThickness" Value="0" />
             <Setter Property="Template">
                 <Setter.Value>
@@ -96,7 +98,9 @@
                                    HorizontalAlignment="Center" />
                     </Border>
                 </Grid>
-                <TextBlock x:Name="Nm" Text="{Binding DisplayName}" FontSize="14" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                <!-- Explicit color: inherited, it could pick up a theme selection color (black on dark, seen on marked rows) -->
+                <TextBlock x:Name="Nm" Text="{Binding DisplayName}" FontSize="14" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
+                           Foreground="{DynamicResource BilboText}" />
             </DockPanel>
             <DataTemplate.Triggers>
                 <DataTrigger Binding="{Binding IsParent}" Value="True">

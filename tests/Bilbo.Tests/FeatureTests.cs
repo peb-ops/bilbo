@@ -220,6 +220,25 @@ public class ShortcutGuideTests
     }
 
     [Fact]
+    public void Levels_split_everyday_and_power_features()
+    {
+        var basic = ShortcutGuide.ForLevel(GuideLevel.Basic).SelectMany(g => g.Items).Select(s => s.Keys).ToList();
+        var advanced = ShortcutGuide.ForLevel(GuideLevel.Advanced).SelectMany(g => g.Items).Select(s => s.Keys).ToList();
+        Assert.Contains("F5 / F6", basic);
+        Assert.Contains("Ctrl+K", basic);
+        Assert.Contains("Ctrl+Shift+B", advanced);
+        Assert.Contains("Ctrl+Y", advanced);
+        Assert.Empty(basic.Intersect(advanced.Where(k => k != "Enter"))); // nothing listed twice
+    }
+
+    [Fact]
+    public void Search_spans_both_levels()
+    {
+        var levels = ShortcutGuide.Filter("folder").Select(g => g.Level).Distinct().ToList();
+        Assert.Equal(2, levels.Count);
+    }
+
+    [Fact]
     public void Matching_a_group_name_keeps_its_rows()
     {
         var two = Assert.Single(ShortcutGuide.Filter("two panels"));

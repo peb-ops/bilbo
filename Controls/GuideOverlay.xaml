@@ -10,6 +10,11 @@
                     <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
                         <TextBlock Style="{StaticResource Glyph}" Text="{Binding Glyph}" FontSize="13" Foreground="{DynamicResource BilboAccent}" />
                         <TextBlock Text="{Binding Name}" FontSize="13" FontWeight="SemiBold" Margin="8,0,0,0" Foreground="{DynamicResource BilboText}" />
+                        <!-- While searching, matches from both levels show together; tag the advanced ones -->
+                        <Border x:Name="LevelTag" Margin="8,0,0,0" Padding="6,0" CornerRadius="4" VerticalAlignment="Center"
+                                Background="{DynamicResource BilboAccentSoft}" Visibility="Collapsed">
+                            <TextBlock Text="Advanced" FontSize="10.5" Foreground="{DynamicResource BilboAccent}" />
+                        </Border>
                     </StackPanel>
                     <ItemsControl ItemsSource="{Binding Items}" Focusable="False">
                         <ItemsControl.ItemTemplate>
@@ -28,6 +33,15 @@
                     </ItemsControl>
                 </StackPanel>
             </Border>
+            <DataTemplate.Triggers>
+                <MultiDataTrigger>
+                    <MultiDataTrigger.Conditions>
+                        <Condition Binding="{Binding IsAdvanced}" Value="True" />
+                        <Condition Binding="{Binding Tag, RelativeSource={RelativeSource AncestorType=UserControl}}" Value="searching" />
+                    </MultiDataTrigger.Conditions>
+                    <Setter TargetName="LevelTag" Property="Visibility" Value="Visible" />
+                </MultiDataTrigger>
+            </DataTemplate.Triggers>
         </DataTemplate>
     </UserControl.Resources>
 
@@ -48,7 +62,7 @@
                 <DockPanel DockPanel.Dock="Top" Margin="0,0,0,14">
                     <Button DockPanel.Dock="Right" Style="{StaticResource BilboIcon}" Content="&#xE711;" Click="Close_Click"
                             ToolTip="Close (Esc)" Margin="10,0,0,0" />
-                    <Border DockPanel.Dock="Right" Width="260" Height="34" CornerRadius="6" Padding="10,0"
+                    <Border DockPanel.Dock="Right" Width="240" Height="34" CornerRadius="6" Padding="10,0"
                             Background="{DynamicResource BilboField}" BorderBrush="{DynamicResource BilboStroke}" BorderThickness="1">
                         <DockPanel>
                             <TextBlock DockPanel.Dock="Left" Style="{StaticResource Glyph}" Text="&#xE71C;" FontSize="13" Margin="0,0,8,0"
@@ -59,16 +73,28 @@
                             </Grid>
                         </DockPanel>
                     </Border>
+                    <!-- Basics | Advanced -->
+                    <Border DockPanel.Dock="Right" Margin="0,0,12,0" Padding="2" CornerRadius="6" VerticalAlignment="Center"
+                            Background="{DynamicResource BilboSunken}" BorderBrush="{DynamicResource BilboStroke}" BorderThickness="1">
+                        <StackPanel Orientation="Horizontal">
+                            <RadioButton x:Name="BasicTab" Style="{StaticResource Segment}" GroupName="GuideLevel" MinWidth="120" Padding="12,0"
+                                         IsChecked="True" Checked="LevelTab_Checked" Focusable="False"
+                                         ToolTip="Everyday actions: open, copy, move, rename, tabs, search" />
+                            <RadioButton x:Name="AdvancedTab" Style="{StaticResource Segment}" GroupName="GuideLevel" MinWidth="120" Padding="12,0"
+                                         Checked="LevelTab_Checked" Focusable="False"
+                                         ToolTip="Power features: flat view, space map, sync, compare, batch rename, tools" />
+                        </StackPanel>
+                    </Border>
                     <StackPanel VerticalAlignment="Center">
                         <TextBlock Text="Shortcuts &amp; features" FontSize="20" FontWeight="SemiBold" Foreground="{DynamicResource BilboText}" />
-                        <TextBlock Text="Everything Bilbo can do from the keyboard. Come back anytime with F1 or the button at the bottom of the sidebar."
+                        <TextBlock Text="Start with the basics; power features are under Advanced."
                                    FontSize="12" Margin="0,2,0,0" Foreground="{DynamicResource BilboMuted}" />
                     </StackPanel>
                 </DockPanel>
 
                 <!-- Footer -->
                 <TextBlock DockPanel.Dock="Bottom" HorizontalAlignment="Center" Margin="0,8,0,0" FontSize="12" Foreground="{DynamicResource BilboMuted}"
-                           Text="F1 opens this guide anytime  ·  Esc or a click outside closes it" />
+                           Text="F1 opens this guide anytime  ·  Ctrl+Tab switches Basics / Advanced  ·  Esc or a click outside closes it" />
 
                 <Grid>
                     <ScrollViewer x:Name="Body" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Focusable="False">

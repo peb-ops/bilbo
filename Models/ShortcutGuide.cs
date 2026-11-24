@@ -1,77 +1,96 @@
 namespace Bilbo.Models;
 
+public enum GuideLevel { Basic, Advanced }
+
 public sealed record Shortcut(string Label, string Keys, string Tip);
-public sealed record ShortcutGroup(string Name, string Glyph, IReadOnlyList<Shortcut> Items);
+
+public sealed record ShortcutGroup(string Name, string Glyph, GuideLevel Level, IReadOnlyList<Shortcut> Items)
+{
+    public bool IsAdvanced => Level == GuideLevel.Advanced;
+}
 
 /// <summary>
-/// Every feature and shortcut shown in the guide (F1). Maintained by hand:
-/// keep it in sync with MainWindow's key map and FilePanel's grid keys.
+/// Every feature and shortcut shown in the guide (F1), split into everyday basics and advanced features.
+/// Maintained by hand: keep it in sync with MainWindow's key map and FilePanel's grid keys.
 /// </summary>
 public static class ShortcutGuide
 {
     public static readonly IReadOnlyList<ShortcutGroup> Groups =
     [
-        new("Navigate", "", [
+        // ---- Basics: what a new user needs every day ----
+        new("Navigate", "", GuideLevel.Basic, [
             new("Open", "Enter", "Open a folder or file (double-click works too)"),
             new("Parent folder", "Backspace", "Go up one folder (also Alt+Up)"),
             new("Back / Forward", "Alt+← / →", "Folder history of this tab; mouse side buttons too"),
             new("Switch panel", "Tab", "Move between the left and right panel"),
-            new("Type a path", "Ctrl+L", "Edit the path bar, or click empty space in it"),
-            new("Drive list", "Alt+F1 / F2", "Pick a drive for the left / right panel"),
             new("Filter", "Ctrl+F", "Show only matching names: text, or *.jpg;*.png"),
             new("Jump to name", "a–z", "Type the first letters of a name"),
         ]),
-        new("Files", "", [
+        new("Files", "", GuideLevel.Basic, [
             new("Rename", "F2", "Rename the item under the cursor"),
             new("View / Edit", "F3 / F4", "Built-in viewer / your editor (Settings → Set editor)"),
-            new("New file", "Shift+F4", "Create a file and open it in the editor"),
             new("Copy / Move", "F5 / F6", "To the other panel, with Ask / Replace / Skip / Keep both"),
             new("New folder", "F7", "Use \\ to create nested folders"),
+            new("New file", "Shift+F4", "Create a file and open it in the editor"),
             new("Recycle Bin", "F8 / Del", "Move to the Recycle Bin (Ctrl+Z in Explorer undoes)"),
-            new("Delete permanently", "Shift+Del", "Skip the Recycle Bin"),
-            new("Batch rename", "Ctrl+M", "Template, counters, find/replace and case, with preview"),
             new("Clipboard", "Ctrl+C / X / V", "Works with Explorer"),
-            new("Copy full path", "Ctrl+Shift+C", "Paths of the selection as text"),
-            new("Properties", "Alt+Enter", "The Windows properties dialog"),
-            new("Context menu", "Menu key", "The Explorer right-click menu; Shift for extended verbs"),
-        ]),
-        new("Selection & sizes", "", [
             new("Select", "Ctrl+click", "Shift+click selects a range, Ctrl+A everything"),
-            new("Mark and move down", "Insert", "Toggle the cursor row, then go to the next one"),
+        ]),
+        new("View & tabs", "", GuideLevel.Basic, [
+            new("Refresh", "Ctrl+R", "Re-read the folder"),
+            new("Hidden files", "Ctrl+H", "Show or hide hidden and system files"),
+            new("Preview pane", "Ctrl+Q", "Replaces the other panel and follows the cursor"),
+            new("Sidebar", "Ctrl+B", "Show or hide favorites and drives"),
+            new("New / close tab", "Ctrl+T / W", "Middle-click a tab to close it"),
+            new("Next / previous tab", "Ctrl+Tab", "Add Shift for the previous tab"),
+        ]),
+        new("Search & help", "", GuideLevel.Basic, [
+            new("Search / go to", "Ctrl+K", "Instant results from all drives as you type, or a path"),
+            new("Search results", "Enter", "Go to it; Ctrl+Enter opens it; Shift+Enter searches this folder"),
+            new("This guide", "F1", "Shortcuts & features"),
+        ]),
+
+        // ---- Advanced: power features and less common keys ----
+        new("Power views", "", GuideLevel.Advanced, [
+            new("Flat view", "Ctrl+Shift+B", "All files in all subfolders in one list; Shift+Enter goes to a file's folder"),
+            new("Space map", "Ctrl+Shift+S", "What uses the space: biggest first, with share bars"),
             new("Folder size", "Space", "Size of the folder under the cursor (live total)"),
             new("All folder sizes", "Alt+Shift+Enter", "Up to 4 folders at a time"),
             new("Stop", "Esc", "Stops size calculations and flat-view scans"),
         ]),
-        new("Views", "", [
-            new("Flat view", "Ctrl+Shift+B", "All files in all subfolders in one list; Shift+Enter goes to a file's folder"),
-            new("Space map", "Ctrl+Shift+S", "What uses the space: biggest first, with share bars"),
-            new("Preview pane", "Ctrl+Q", "Replaces the other panel and follows the cursor"),
-            new("Hidden files", "Ctrl+H", "Show or hide hidden and system files"),
-            new("Sidebar", "Ctrl+B", "Show or hide favorites and drives"),
-            new("Refresh", "Ctrl+R", "Re-read the folder (also rescans a flat view)"),
-        ]),
-        new("Two panels", "", [
+        new("Two panels", "", GuideLevel.Advanced, [
             new("Sync panels", "Ctrl+Y", "Both panels follow each other into matching subfolders"),
             new("Compare folders", "Shift+F2", "Selects missing or newer files; F5 then copies them"),
             new("Swap panels", "Ctrl+U", "Exchange the left and right folders"),
             new("Same folder", "Ctrl+E", "Open this folder in the other panel too"),
         ]),
-        new("Tabs & favorites", "", [
-            new("New / close tab", "Ctrl+T / W", "Middle-click a tab to close it"),
-            new("Next / previous tab", "Ctrl+Tab", "Add Shift for the previous tab"),
+        new("File power tools", "", GuideLevel.Advanced, [
+            new("Batch rename", "Ctrl+M", "Template, counters, find/replace and case, with preview"),
+            new("Mark and move down", "Insert", "Toggle the cursor row, then go to the next one"),
+            new("Delete permanently", "Shift+Del", "Skip the Recycle Bin"),
+            new("Copy full path", "Ctrl+Shift+C", "Paths of the selection as text"),
+            new("Properties", "Alt+Enter", "The Windows properties dialog"),
+            new("Context menu", "Menu key", "The Explorer right-click menu; Shift for extended verbs"),
+        ]),
+        new("Getting around faster", "", GuideLevel.Advanced, [
+            new("Type a path", "Ctrl+L", "Edit the path bar, or click empty space in it"),
+            new("Drive list", "Alt+F1 / F2", "Pick a drive for the left / right panel"),
             new("Add favorite", "Ctrl+D", "Favorites can be organized in folders by drag and drop"),
         ]),
-        new("Search & tools", "", [
-            new("Search / go to", "Ctrl+K", "Instant results from all drives as you type, or a path"),
-            new("Search results", "Enter", "Go to it; Ctrl+Enter opens it; Shift+Enter searches this folder"),
+        new("Tools", "", GuideLevel.Advanced, [
             new("Find files", "Alt+F7", "Below a folder, by name patterns and content"),
             new("Terminal here", "F9", "Windows Terminal if installed, else cmd"),
             new("Command line", "cd path", "Bottom box: cd navigates, anything else runs in cmd"),
-            new("This guide", "F1", "Shortcuts & features"),
         ]),
     ];
 
-    /// <summary>Groups with only the rows matching all words of <paramref name="query"/> (label, keys or description).</summary>
+    /// <summary>The groups of one level, unfiltered.</summary>
+    public static List<ShortcutGroup> ForLevel(GuideLevel level) => Groups.Where(g => g.Level == level).ToList();
+
+    /// <summary>
+    /// Groups (of both levels) with only the rows matching all words of <paramref name="query"/>
+    /// (label, keys, description or group name). An empty query returns everything.
+    /// </summary>
     public static List<ShortcutGroup> Filter(string? query)
     {
         var words = (query ?? "").Split(' ', StringSplitOptions.RemoveEmptyEntries);

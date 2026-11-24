@@ -41,6 +41,7 @@ dotnet test tests\Bilbo.Tests    # xUnit: file ops on temp folders, batch rename
 - F3 viewer (text with encoding detection, hex for binaries, images), F4 external editor
 - Alt+F7 Find Files (name patterns, optional containing text, subfolders)
 - Favorites, command line (`cd` navigates, anything else runs via `cmd /k`), F9 terminal (Windows Terminal if installed)
+- **Shortcuts & features guide** (F1, Help menu, or the button at the bottom of the sidebar): a card over the dimmed window listing every feature and key in groups, with a filter box; Esc or a click outside closes it. Opens once by itself on first launch
 - Settings persisted to `%APPDATA%\Bilbo\settings.json` (window, tabs, sort, favorites, editor, hidden files)
 
 ## Keyboard
@@ -60,7 +61,7 @@ dotnet test tests\Bilbo.Tests    # xUnit: file ops on temp folders, batch rename
 | Ctrl+E | Same folder in other panel | Alt+F7 | Find files |
 | Alt+F1 / Alt+F2 | Drive list left / right | F9 | Terminal here |
 | Insert | Mark + move down | Space | Folder size |
-| Ctrl+Shift+C | Copy full path | F1 | Shortcut list |
+| Ctrl+Shift+C | Copy full path | F1 | Shortcuts & features guide |
 | Ctrl+K | Search / go to path | Ctrl+B | Sidebar |
 | Ctrl+Q | Preview pane | Shift+F2 | Compare folders |
 | Ctrl+M | Batch rename | Ctrl+Y | Synchronize panels |
@@ -74,7 +75,7 @@ Models/    FileItem, PanelTab (listing/sort/filter/history, incremental updates,
 Services/  ShellOps (IFileOperation, conflicts, clipboard), ShellContextMenu (IContextMenu), ShellIcons (icons + type names),
            BatchRename, ThemeService (palette + accent, BilboXxx brushes), SettingsStore, Util,
            FileIndex (instant-search index), NtfsVolume (MFT + USN journal), IndexerHost (elevated helper), InstantSearch (client)
-Controls/  FilePanel (tabs, breadcrumb, filter, grid, status, drag/drop, watcher), PlacesRail (sidebar), PreviewPane
+Controls/  FilePanel (tabs, breadcrumb, filter, grid, status, drag/drop, watcher), PlacesRail (sidebar), PreviewPane, GuideOverlay (F1)
 Dialogs/   TransferDialog (F5/F6), BatchRenameDialog, InputDialog, ViewerWindow, FindFilesWindow
 Assets/    Bilbo.ico (generated)      tools/  make-icon.ps1      tests/  Bilbo.Tests (xUnit)
 MainWindow  menu, panels, command line, F-key bar, command dispatch

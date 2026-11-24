@@ -51,6 +51,8 @@ public partial class MainWindow : Window
         Places.NavigateRequested += async path => { await active.NavigateAsync(path); active.FocusGrid(); };
         Places.OpenInOtherRequested += async path => await WithoutSync(() => Other.NavigateAsync(path));
         Places.FavoritesChanged += () => SettingsStore.Save(settings);
+        Places.GuideRequested += () => Guide.Open();
+        Guide.Closed += () => { if (IsActive) active.FocusGrid(); };
         Places.SetTree(FavoriteTree.Initialize(settings));
 
         Preview.CloseRequested += () => SetPreview(false);
@@ -105,6 +107,14 @@ public partial class MainWindow : Window
         SetActivePanel(settings.ActivePanel == 1 ? RightPanel : LeftPanel);
         if (App.StartupPath is { } startPath) await active.NavigateAsync(startPath);
         active.FocusGrid();
+
+        // First launch: introduce the features once.
+        if (!settings.GuideShown)
+        {
+            settings.GuideShown = true;
+            SettingsStore.Save(settings);
+            Guide.Open();
+        }
     }
 
     void Window_Activated(object? sender, EventArgs e) => Places.RefreshDrives();
@@ -238,6 +248,14 @@ public partial class MainWindow : Window
     {
         var key = e.Key == Key.System ? e.SystemKey : e.Key;
         var m = Keyboard.Modifiers;
+
+        // While the guide is open, only its own keys work (typing in its filter, Esc, F1 to close).
+        if (Guide.IsOpen)
+        {
+            if (key is Key.Escape or Key.F1) { Guide.Close(); e.Handled = true; }
+            return;
+        }
+
         bool inText = Keyboard.FocusedElement is TextBox;
         bool inGrid = !inText && active.IsKeyboardFocusWithin;
 
@@ -355,7 +373,7 @@ public partial class MainWindow : Window
                 case "favadd": AddFavorite(active.CurrentPath); break;
                 case "drivesleft": SetActivePanel(LeftPanel); LeftPanel.OpenDriveList(); return;
                 case "drivesright": SetActivePanel(RightPanel); RightPanel.OpenDriveList(); return;
-                case "keys": ShowKeys(); break;
+                case "keys": Guide.Open(); return;
                 case "about": ShowAbout(); break;
                 case "exit": Close(); return;
             }
@@ -1002,52 +1020,6 @@ public partial class MainWindow : Window
     #endregion
 
     #region Help
-
-    void ShowKeys() => MessageBox.Show(this, """
-        Navigation
-          Enter / double-click     Open folder or file
-          Backspace, Alt+Up        Parent folder
-          Alt+Left / Alt+Right     Back / Forward (mouse side buttons too)
-          Tab                      Switch panel
-          Ctrl+L                   Type a path (or click empty space in the path bar)
-          Alt+F1 / Alt+F2          Drive list (left / right)
-          Ctrl+F                   Filter this folder
-          Ctrl+K                   Search: instant results from all drives (Up/Down, Enter go to,
-                                   Ctrl+Enter open, Shift+Enter search below this folder), or a path
-          Type letters             Jump to matching name
-
-        Files
-          F2 Rename     F3 View     F4 Edit     Shift+F4 New file
-          Ctrl+M                   Batch rename selected items
-          F5 Copy       F6 Move     F7 New folder
-          F8 / Del      Recycle Bin     Shift+Del  Delete permanently
-          Ctrl+C / X / V           Clipboard (works with Explorer)
-          Ctrl+Shift+C             Copy full path
-          Alt+Enter                Properties
-          Right-click / Menu key   Windows context menu (Shift = extended)
-
-        Selection & folders
-          Ctrl+click, Shift+click, Ctrl+A   Select (selected rows show a check)
-          Insert                   Toggle selection and move down
-          Space                    Calculate folder size
-          Alt+Shift+Enter          Calculate all folder sizes
-          Shift+F2                 Compare folders (selects differences; F5 copies them)
-
-        Tabs & view
-          Ctrl+T / Ctrl+W          New / close tab (middle-click closes)
-          Ctrl+Tab                 Next tab
-          Ctrl+D                   Add to favorites
-          Ctrl+B                   Show / hide sidebar
-          Ctrl+Q                   Preview pane (replaces the other panel)
-          Ctrl+H                   Show hidden files
-          Ctrl+R                   Refresh
-          Ctrl+U                   Swap panels    Ctrl+E  Same folder in other panel
-          Ctrl+Y                   Synchronize panels (both follow into matching subfolders)
-          Ctrl+Shift+B             Flat view: all files below this folder (Shift+Enter: go to file)
-          Ctrl+Shift+S             Space map: biggest first, with share bars
-          Alt+F7                   Find files
-          F9                       Terminal here
-        """, "Keyboard shortcuts");
 
     void ShowAbout() => MessageBox.Show(this,
         $"Bilbo — dual-pane file manager\n\n.NET {Environment.Version}\nSettings: {SettingsStore.FilePath}",

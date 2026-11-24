@@ -203,3 +203,26 @@ public class FlatViewAndSpaceMapTests
         Assert.Equal(expected, item.ShareText);
     }
 }
+
+public class ShortcutGuideTests
+{
+    [Fact]
+    public void Empty_filter_shows_everything() =>
+        Assert.Equal(ShortcutGuide.Groups.Sum(g => g.Items.Count), ShortcutGuide.Filter("  ").Sum(g => g.Items.Count));
+
+    [Fact]
+    public void Filter_matches_label_keys_and_description_with_all_words()
+    {
+        Assert.Contains(ShortcutGuide.Filter("space map").SelectMany(g => g.Items), s => s.Keys == "Ctrl+Shift+S");
+        Assert.Contains(ShortcutGuide.Filter("F5").SelectMany(g => g.Items), s => s.Label == "Copy / Move");
+        Assert.Contains(ShortcutGuide.Filter("recycle").SelectMany(g => g.Items), s => s.Keys == "F8 / Del");
+        Assert.Empty(ShortcutGuide.Filter("space zzz"));
+    }
+
+    [Fact]
+    public void Matching_a_group_name_keeps_its_rows()
+    {
+        var two = Assert.Single(ShortcutGuide.Filter("two panels"));
+        Assert.Equal(4, two.Items.Count);
+    }
+}

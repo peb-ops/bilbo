@@ -37,45 +37,19 @@
     </UserControl.Resources>
 
     <DockPanel>
-    <!-- Cheat sheet: pinned to the bottom, collapsible (read-only reference; F1 has the full list) -->
-    <Border DockPanel.Dock="Bottom" Margin="4,8,4,0" Padding="0,4,0,6" BorderThickness="0,1,0,0"
+    <!-- Opens the shortcuts & features guide (F1) -->
+    <Border DockPanel.Dock="Bottom" Margin="4,8,4,0" Padding="0,6,0,0" BorderThickness="0,1,0,0"
             BorderBrush="{DynamicResource BilboStrokeSoft}">
-        <DockPanel>
-            <Button DockPanel.Dock="Top" Style="{StaticResource BilboFlat}" HorizontalContentAlignment="Stretch" Padding="6,4"
-                    Click="ShortcutsHeader_Click" ToolTip="Show or hide the shortcut cheat sheet (F1 lists everything)">
-                <DockPanel>
-                    <TextBlock x:Name="ShortcutsChevron" DockPanel.Dock="Right" Style="{StaticResource Glyph}" FontSize="10"
-                               Text="&#xE70D;" Foreground="{DynamicResource BilboMuted}" />
-                    <TextBlock Text="Shortcuts" Style="{StaticResource SectionHeader}" Margin="4,0" />
-                </DockPanel>
-            </Button>
-            <ScrollViewer x:Name="ShortcutsBody" MaxHeight="320" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-                <ItemsControl x:Name="ShortcutGroups" Margin="10,0,8,0" Focusable="False">
-                    <ItemsControl.ItemTemplate>
-                        <DataTemplate>
-                            <StackPanel Margin="0,4,0,2">
-                                <TextBlock Text="{Binding Name}" FontSize="11" FontWeight="SemiBold" Margin="0,0,0,2"
-                                           Foreground="{DynamicResource BilboMuted}" />
-                                <ItemsControl ItemsSource="{Binding Items}" Focusable="False">
-                                    <ItemsControl.ItemTemplate>
-                                        <DataTemplate>
-                                            <DockPanel Margin="0,2" Background="Transparent" ToolTip="{Binding Tip}"
-                                                       ToolTipService.InitialShowDelay="400">
-                                                <Border DockPanel.Dock="Right" Style="{StaticResource Kbd}" Padding="5,0">
-                                                    <TextBlock Style="{StaticResource KbdText}" Text="{Binding Keys}" />
-                                                </Border>
-                                                <TextBlock Text="{Binding Label}" FontSize="12" VerticalAlignment="Center"
-                                                           TextTrimming="CharacterEllipsis" Foreground="{DynamicResource BilboText2}" />
-                                            </DockPanel>
-                                        </DataTemplate>
-                                    </ItemsControl.ItemTemplate>
-                                </ItemsControl>
-                            </StackPanel>
-                        </DataTemplate>
-                    </ItemsControl.ItemTemplate>
-                </ItemsControl>
-            </ScrollViewer>
-        </DockPanel>
+        <Button Style="{StaticResource BilboFlat}" HorizontalContentAlignment="Stretch" Padding="10,8"
+                Click="Guide_Click" ToolTip="Every feature and keyboard shortcut in one place">
+            <DockPanel>
+                <Border DockPanel.Dock="Right" Style="{StaticResource Kbd}">
+                    <TextBlock Style="{StaticResource KbdText}" Text="F1" />
+                </Border>
+                <TextBlock DockPanel.Dock="Left" Style="{StaticResource Glyph}" Text="&#xE765;" Margin="0,0,10,0" />
+                <TextBlock Text="Shortcuts &amp; features" FontSize="13" VerticalAlignment="Center" Foreground="{DynamicResource BilboText}" />
+            </DockPanel>
+        </Button>
     </Border>
 
     <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">

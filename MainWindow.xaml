@@ -10,6 +10,7 @@
         Loaded="Window_Loaded"
         Activated="Window_Activated"
         Closing="Window_Closing">
+    <Grid>
     <DockPanel>
         <!-- Header: menu, search, quick toggles -->
         <Border DockPanel.Dock="Top" Padding="8,6,10,6" Background="{DynamicResource BilboChrome}"
@@ -83,7 +84,7 @@
                         <MenuItem Header="(loading)" />
                     </MenuItem>
                     <MenuItem Header="_Help">
-                        <MenuItem Header="_Keyboard shortcuts" InputGestureText="F1" Tag="keys" Click="Cmd_Click" />
+                        <MenuItem Header="_Shortcuts &amp; features" InputGestureText="F1" Tag="keys" Click="Cmd_Click" />
                         <MenuItem Header="_About Bilbo" Tag="about" Click="Cmd_Click" />
                     </MenuItem>
                 </Menu>
@@ -252,4 +253,7 @@
             <c:PreviewPane x:Name="Preview" Grid.Column="4" Visibility="Collapsed" />
         </Grid>
     </DockPanel>
+    <!-- Shortcuts & features guide: over everything, dims the window -->
+    <c:GuideOverlay x:Name="Guide" />
+    </Grid>
 </Window>

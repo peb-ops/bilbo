@@ -1,0 +1,38 @@
+namespace Bilbo.Models;
+
+/// <summary>Persisted to %APPDATA%\Bilbo\settings.json.</summary>
+public sealed class AppSettings
+{
+    public double? Left { get; set; }
+    public double? Top { get; set; }
+    public double Width { get; set; } = 1280;
+    public double Height { get; set; } = 800;
+    public bool Maximized { get; set; }
+    public double SplitRatio { get; set; } = 0.5;
+
+    public PanelSettings LeftPanel { get; set; } = new();
+    public PanelSettings RightPanel { get; set; } = new();
+    public int ActivePanel { get; set; }
+
+    public bool ShowHidden { get; set; }
+    /// <summary>"System", "Light" or "Dark".</summary>
+    public string Theme { get; set; } = "System";
+    public bool CompactRows { get; set; }
+    public bool ShowPlaces { get; set; } = true;
+    /// <summary>Last choice in the copy/move dialog: Ask, Replace, Skip, KeepBoth.</summary>
+    public string ConflictMode { get; set; } = "Ask";
+    public bool ConfirmDelete { get; set; } = true;
+    public string Editor { get; set; } = "notepad.exe";
+    /// <summary>Old flat favorites list; migrated into <see cref="FavoriteTree"/> on first start.</summary>
+    public List<string> Favorites { get; set; } = new();
+    /// <summary>Favorites with folders for organizing them. Null until created.</summary>
+    public System.Collections.ObjectModel.ObservableCollection<FavoriteNode>? FavoriteTree { get; set; }
+}
+
+public sealed class PanelSettings
+{
+    public List<string> Tabs { get; set; } = new();
+    public int ActiveTab { get; set; }
+    public string SortMember { get; set; } = "Name";
+    public bool SortDescending { get; set; }
+}

@@ -1,0 +1,69 @@
+<Window x:Class="Bilbo.Dialogs.TransferDialog"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Copy" Width="580" SizeToContent="Height" ResizeMode="NoResize"
+        WindowStartupLocation="CenterOwner" ShowInTaskbar="False"
+        Background="{DynamicResource BilboPanel}" Foreground="{DynamicResource BilboText}"
+        FontFamily="Segoe UI Variable Text, Segoe UI">
+    <StackPanel Margin="24,20,24,20">
+        <TextBlock x:Name="HeaderText" FontSize="20" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+        <TextBlock x:Name="SubText" FontSize="13" Margin="0,4,0,14" Foreground="{DynamicResource BilboMuted}" TextTrimming="CharacterEllipsis" />
+
+        <!-- What is being copied -->
+        <Border CornerRadius="6" Padding="12,6" Background="{DynamicResource BilboSunken}"
+                BorderBrush="{DynamicResource BilboStrokeSoft}" BorderThickness="1">
+            <StackPanel>
+                <ItemsControl x:Name="ItemsList">
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate>
+                            <DockPanel Height="30">
+                                <Image Source="{Binding Icon}" Width="16" Height="16" Margin="0,0,10,0" DockPanel.Dock="Left" />
+                                <TextBlock DockPanel.Dock="Right" Text="{Binding SizeText}" FontSize="13" VerticalAlignment="Center"
+                                           Foreground="{DynamicResource BilboText2}" Margin="12,0,0,0" />
+                                <TextBlock Text="{Binding Name}" FontSize="14" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                            </DockPanel>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+                <TextBlock x:Name="MoreText" FontSize="13" Margin="26,2,0,4" Foreground="{DynamicResource BilboMuted}" Visibility="Collapsed" />
+            </StackPanel>
+        </Border>
+
+        <!-- Where to -->
+        <TextBlock Text="To" FontSize="12" FontWeight="SemiBold" Margin="0,16,0,6" Foreground="{DynamicResource BilboMuted}" />
+        <DockPanel>
+            <Button DockPanel.Dock="Right" Style="{StaticResource BilboAction}" Height="38" Margin="8,0,0,0" Content="Browse…" Click="Browse_Click" />
+            <Border Height="38" CornerRadius="6" Padding="12,0" Background="{DynamicResource BilboField}"
+                    BorderBrush="{DynamicResource BilboStroke}" BorderThickness="1,1,1,2">
+                <TextBox x:Name="TargetBox" Style="{StaticResource BareTextBox}" FontSize="14" />
+            </Border>
+        </DockPanel>
+        <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
+            <TextBlock x:Name="StatusGlyph" Style="{StaticResource Glyph}" FontSize="12" Margin="0,0,6,0" Foreground="{DynamicResource BilboAccent}" />
+            <TextBlock x:Name="TargetStatus" FontSize="12" Foreground="{DynamicResource BilboMuted}" />
+        </StackPanel>
+
+        <!-- Conflicts -->
+        <TextBlock Text="If a file already exists" FontSize="12" FontWeight="SemiBold" Margin="0,18,0,8" Foreground="{DynamicResource BilboMuted}" />
+        <Border CornerRadius="6" Padding="2" Background="{DynamicResource BilboSunken}" BorderBrush="{DynamicResource BilboStroke}" BorderThickness="1">
+            <UniformGrid Rows="1">
+                <RadioButton x:Name="AskRadio" Style="{StaticResource Segment}" GroupName="conflict" Content="Ask me" ToolTip="Show Windows' conflict dialog" />
+                <RadioButton x:Name="ReplaceRadio" Style="{StaticResource Segment}" GroupName="conflict" Content="Replace" ToolTip="Overwrite existing files" />
+                <RadioButton x:Name="SkipRadio" Style="{StaticResource Segment}" GroupName="conflict" Content="Skip" ToolTip="Leave items that already exist at the destination" />
+                <RadioButton x:Name="KeepBothRadio" Style="{StaticResource Segment}" GroupName="conflict" Content="Keep both" ToolTip="Give the copies a new name" />
+            </UniformGrid>
+        </Border>
+
+        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,24,0,0">
+            <Button Style="{StaticResource BilboAction}" Height="40" MinWidth="96" Content="Cancel" IsCancel="True" />
+            <Button x:Name="OkButton" Style="{StaticResource BilboPrimary}" Height="40" Margin="0" IsDefault="True" Click="Ok_Click">
+                <StackPanel Orientation="Horizontal">
+                    <TextBlock x:Name="OkText" VerticalAlignment="Center" />
+                    <Border Style="{StaticResource Kbd}" Background="{DynamicResource BilboOnAccentKbd}">
+                        <TextBlock Style="{StaticResource KbdText}" Text="Enter" Foreground="{DynamicResource BilboOnAccent}" />
+                    </Border>
+                </StackPanel>
+            </Button>
+        </StackPanel>
+    </StackPanel>
+</Window>

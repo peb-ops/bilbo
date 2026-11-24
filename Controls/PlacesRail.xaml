@@ -1,0 +1,154 @@
+<UserControl x:Class="Bilbo.Controls.PlacesRail"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:m="clr-namespace:Bilbo.Models">
+    <UserControl.Resources>
+        <Style x:Key="RailHeaderButton" TargetType="Button" BasedOn="{StaticResource BilboIcon}">
+            <Setter Property="Width" Value="28" />
+            <Setter Property="Height" Value="28" />
+            <Setter Property="FontSize" Value="13" />
+            <Setter Property="Margin" Value="2,0,0,0" />
+        </Style>
+
+        <HierarchicalDataTemplate x:Key="FavTemplate" DataType="{x:Type m:FavoriteNode}" ItemsSource="{Binding Children}">
+            <DockPanel>
+                <Image x:Name="Ico" Source="{Binding Icon}" Width="16" Height="16" Margin="0,0,10,0" DockPanel.Dock="Left" />
+                <TextBlock x:Name="Lbl" Text="{Binding Name}" FontSize="14" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+            </DockPanel>
+            <HierarchicalDataTemplate.Triggers>
+                <DataTrigger Binding="{Binding IsGroup}" Value="True">
+                    <Setter TargetName="Ico" Property="Visibility" Value="Collapsed" />
+                    <Setter TargetName="Lbl" Property="FontWeight" Value="SemiBold" />
+                    <Setter TargetName="Lbl" Property="FontSize" Value="13" />
+                    <Setter TargetName="Lbl" Property="Foreground" Value="{DynamicResource BilboText2}" />
+                </DataTrigger>
+                <DataTrigger Binding="{Binding IsCurrent}" Value="True">
+                    <Setter TargetName="Lbl" Property="FontWeight" Value="SemiBold" />
+                </DataTrigger>
+            </HierarchicalDataTemplate.Triggers>
+        </HierarchicalDataTemplate>
+
+        <Style x:Key="DriveButton" TargetType="Button" BasedOn="{StaticResource BilboFlat}">
+            <Setter Property="Padding" Value="10,8" />
+            <Setter Property="Margin" Value="0,0,0,2" />
+            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+            <Setter Property="Foreground" Value="{DynamicResource BilboText}" />
+        </Style>
+    </UserControl.Resources>
+
+    <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+        <StackPanel Margin="0,2,4,0">
+            <!-- Favorites: tree with folders -->
+            <DockPanel Margin="10,0,4,4">
+                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                    <Button Style="{StaticResource RailHeaderButton}" Content="&#xE8F4;" Click="NewGroup_Click"
+                            ToolTip="New folder to organize favorites" />
+                    <Button Style="{StaticResource RailHeaderButton}" Content="&#xE710;" Click="AddCurrent_Click"
+                            ToolTip="Add the current folder (Ctrl+D)" />
+                </StackPanel>
+                <TextBlock Text="Favorites" Style="{StaticResource SectionHeader}" Margin="0" VerticalAlignment="Center" />
+            </DockPanel>
+
+            <TreeView x:Name="FavTree" ItemTemplate="{StaticResource FavTemplate}" Background="Transparent" BorderThickness="0"
+                      Focusable="False" AllowDrop="True"
+                      PreviewMouseLeftButtonDown="FavTree_PreviewMouseLeftButtonDown"
+                      PreviewMouseMove="FavTree_PreviewMouseMove"
+                      PreviewMouseLeftButtonUp="FavTree_PreviewMouseLeftButtonUp"
+                      PreviewMouseRightButtonUp="FavTree_PreviewMouseRightButtonUp"
+                      DragEnter="FavTree_DragOver" DragOver="FavTree_DragOver" DragLeave="FavTree_DragLeave" Drop="FavTree_Drop">
+                <!-- No inner ScrollViewer: the rail scrolls as a whole -->
+                <TreeView.Template>
+                    <ControlTemplate TargetType="TreeView">
+                        <Border Background="Transparent" MinHeight="24">
+                            <ItemsPresenter />
+                        </Border>
+                    </ControlTemplate>
+                </TreeView.Template>
+                <TreeView.Resources>
+                    <Style TargetType="TreeViewItem">
+                        <Setter Property="IsExpanded" Value="{Binding Expanded, Mode=TwoWay}" />
+                        <Setter Property="Focusable" Value="False" />
+                        <Setter Property="Foreground" Value="{DynamicResource BilboText}" />
+                        <Setter Property="ToolTip" Value="{Binding Path}" />
+                        <Setter Property="ToolTipService.InitialShowDelay" Value="800" />
+                        <Setter Property="Template">
+                            <Setter.Value>
+                                <ControlTemplate TargetType="TreeViewItem">
+                                    <StackPanel>
+                                        <Border x:Name="Row" Height="34" CornerRadius="6" Padding="4,0,10,0" Margin="0,0,0,2"
+                                                Background="Transparent" BorderBrush="Transparent" BorderThickness="1">
+                                            <DockPanel>
+                                                <ToggleButton x:Name="Expander" DockPanel.Dock="Left" Width="22" Height="22" Margin="0,0,4,0"
+                                                              Focusable="False" Visibility="Hidden"
+                                                              IsChecked="{Binding IsExpanded, RelativeSource={RelativeSource TemplatedParent}}">
+                                                    <ToggleButton.Template>
+                                                        <ControlTemplate TargetType="ToggleButton">
+                                                            <Border Background="Transparent">
+                                                                <TextBlock x:Name="G" Style="{StaticResource Glyph}" Text="&#xE76C;" FontSize="9"
+                                                                           HorizontalAlignment="Center" Foreground="{DynamicResource BilboMuted}" />
+                                                            </Border>
+                                                            <ControlTemplate.Triggers>
+                                                                <Trigger Property="IsChecked" Value="True">
+                                                                    <Setter TargetName="G" Property="Text" Value="&#xE70D;" />
+                                                                </Trigger>
+                                                            </ControlTemplate.Triggers>
+                                                        </ControlTemplate>
+                                                    </ToggleButton.Template>
+                                                </ToggleButton>
+                                                <ContentPresenter ContentSource="Header" VerticalAlignment="Center" />
+                                            </DockPanel>
+                                        </Border>
+                                        <ItemsPresenter x:Name="Items" Margin="14,0,0,0" />
+                                    </StackPanel>
+                                    <ControlTemplate.Triggers>
+                                        <Trigger Property="IsExpanded" Value="False">
+                                            <Setter TargetName="Items" Property="Visibility" Value="Collapsed" />
+                                        </Trigger>
+                                        <DataTrigger Binding="{Binding IsGroup}" Value="True">
+                                            <Setter TargetName="Expander" Property="Visibility" Value="Visible" />
+                                        </DataTrigger>
+                                        <Trigger SourceName="Row" Property="IsMouseOver" Value="True">
+                                            <Setter TargetName="Row" Property="Background" Value="{DynamicResource BilboHover}" />
+                                        </Trigger>
+                                        <DataTrigger Binding="{Binding IsCurrent}" Value="True">
+                                            <Setter TargetName="Row" Property="Background" Value="{DynamicResource BilboSegmentOn}" />
+                                        </DataTrigger>
+                                        <!-- Drag & drop target -->
+                                        <Trigger Property="Tag" Value="drop">
+                                            <Setter TargetName="Row" Property="Background" Value="{DynamicResource BilboAccentFaint}" />
+                                            <Setter TargetName="Row" Property="BorderBrush" Value="{DynamicResource BilboAccent}" />
+                                        </Trigger>
+                                    </ControlTemplate.Triggers>
+                                </ControlTemplate>
+                            </Setter.Value>
+                        </Setter>
+                    </Style>
+                </TreeView.Resources>
+            </TreeView>
+            <TextBlock x:Name="FavEmpty" Text="Press Ctrl+D, or drag a folder here." FontSize="12" TextWrapping="Wrap"
+                       Margin="10,0,10,4" Foreground="{DynamicResource BilboMuted}" />
+
+            <!-- Drives -->
+            <TextBlock Text="Drives" Style="{StaticResource SectionHeader}" Margin="10,16,10,6" />
+            <ItemsControl x:Name="DriveList">
+                <ItemsControl.ItemTemplate>
+                    <DataTemplate>
+                        <Button Style="{StaticResource DriveButton}" Click="Drive_Click" Tag="{Binding}" ToolTip="{Binding Path}">
+                            <StackPanel>
+                                <DockPanel>
+                                    <Image Source="{Binding Icon}" Width="16" Height="16" Margin="0,0,10,0" DockPanel.Dock="Left" />
+                                    <TextBlock Text="{Binding Label}" FontSize="14" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                                </DockPanel>
+                                <Grid Height="4" Margin="0,7,0,6">
+                                    <Border CornerRadius="2" Background="{DynamicResource BilboTrack}" />
+                                    <Border CornerRadius="2" HorizontalAlignment="Left" Width="{Binding UsedWidth}" Background="{DynamicResource BilboAccent}" />
+                                </Grid>
+                                <TextBlock Text="{Binding FreeText}" FontSize="12" Foreground="{DynamicResource BilboMuted}" />
+                            </StackPanel>
+                        </Button>
+                    </DataTemplate>
+                </ItemsControl.ItemTemplate>
+            </ItemsControl>
+        </StackPanel>
+    </ScrollViewer>
+</UserControl>

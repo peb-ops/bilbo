@@ -1,0 +1,1008 @@
+using System.Collections.ObjectModel;
+using System.ComponentModel;
+using System.IO;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Documents;
+using System.Windows.Input;
+using System.Windows.Media;
+using System.Windows.Media.Media3D;
+using System.Windows.Threading;
+using Bilbo.Models;
+using Bilbo.Services;
+
+namespace Bilbo.Controls;
+
+/// <summary>One segment of the breadcrumb path bar.</summary>
+public sealed record Crumb(string Label, string Path, bool IsFirst, bool IsLast);
+
+/// <summary>One side of the dual-pane view: tabs, breadcrumb, filter, file grid and status line.</summary>
+public partial class FilePanel : UserControl
+{
+    public static readonly DependencyProperty IsActivePanelProperty =
+        DependencyProperty.Register(nameof(IsActivePanel), typeof(bool), typeof(FilePanel), new PropertyMetadata(false));
+
+    /// <summary>True for the panel that keyboard commands act on. Row visuals bind to it.</summary>
+    public bool IsActivePanel
+    {
+        get => (bool)GetValue(IsActivePanelProperty);
+        private set => SetValue(IsActivePanelProperty, value);
+    }
+
+    const double MeterWidth = 64;
+
+    readonly ObservableCollection<PanelTab> tabs = new();
+    readonly Dictionary<string, string> lastPathPerDrive = new(StringComparer.OrdinalIgnoreCase);
+    readonly DispatcherTimer refreshTimer;
+    readonly List<FileItem> markedItems = new();
+    PanelTab active = null!;
+    FileSystemWatcher? watcher;
+    FileItem? cursorItem;
+
+    string typeAhead = "";
+    DateTime typeAheadAt;
+
+    Point dragStart;
+    FileItem? pressedItem;
+    bool selectOnMouseUp;
+
+    long visibleBytes;
+    int visibleFiles, visibleDirs;
+
+    public event Action<FilePanel>? Activated;
+    public event Action<FilePanel>? PathChanged;
+    /// <summary>Selection or cursor changed (the main window updates its action labels).</summary>
+    public event Action<FilePanel>? SelectionInfoChanged;
+    public event Action<FilePanel, IReadOnlyList<string>>? ContextMenuRequested;
+    /// <summary>(panel, source paths, target folder, move?)</summary>
+    public event Action<FilePanel, string[], string, bool>? FilesDropped;
+
+    public bool ShowHidden { get; private set; }
+    public PanelTab ActiveTab => active;
+    public string CurrentPath => active.FolderPath;
+    public FileItem? FocusedItem => FileGrid.CurrentItem as FileItem ?? FileGrid.SelectedItem as FileItem;
+
+    public FilePanel()
+    {
+        InitializeComponent();
+        TabsList.ItemsSource = tabs;
+
+        refreshTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(400) };
+        refreshTimer.Tick += async (_, _) => { refreshTimer.Stop(); await ReloadAsync(); };
+
+        GotKeyboardFocus += (_, _) => Activated?.Invoke(this);
+        PreviewMouseDown += Panel_PreviewMouseDown;
+        Loaded += (_, _) =>
+        {
+            ApplyHeaderStyle();
+            ThemeService.Changed += ApplyHeaderStyle;
+        };
+        Unloaded += (_, _) =>
+        {
+            ThemeService.Changed -= ApplyHeaderStyle;
+            watcher?.Dispose();
+        };
+    }
+
+    #region Setup / persistence / appearance
+
+    public async Task InitAsync(PanelSettings state, bool showHidden, string fallback)
+    {
+        ShowHidden = showHidden;
+        var paths = state.Tabs.Count > 0 ? state.Tabs : [fallback];
+        var direction = state.SortDescending ? ListSortDirection.Descending : ListSortDirection.Ascending;
+        var sortMember = state.SortMember == "Extension" ? "TypeName" : state.SortMember;
+        foreach (var p in paths)
+            tabs.Add(CreateTab(PathUtil.ExistingAncestor(p) ?? fallback, sortMember, direction));
+        await SwitchToTabAsync(tabs[Math.Clamp(state.ActiveTab, 0, tabs.Count - 1)]);
+    }
+
+    public PanelSettings SaveState() => new()
+    {
+        Tabs = tabs.Select(t => t.FolderPath).ToList(),
+        ActiveTab = tabs.IndexOf(active),
+        SortMember = active.SortMember,
+        SortDescending = active.SortDirection == ListSortDirection.Descending,
+    };
+
+    PanelTab CreateTab(string path, string sortMember, ListSortDirection direction)
+    {
+        var tab = new PanelTab(path) { ShowHidden = ShowHidden };
+        tab.SetSort(sortMember, direction);
+        return tab;
+    }
+
+    public void SetActive(bool isActive)
+    {
+        IsActivePanel = isActive;
+        Frame.SetResourceReference(Border.BorderBrushProperty, isActive ? "BilboAccentBorder" : "BilboStroke");
+        UpdateTabStates();
+    }
+
+    public void SetRowHeight(double height) => FileGrid.RowHeight = height;
+
+    public async Task SetShowHiddenAsync(bool show)
+    {
+        ShowHidden = show;
+        foreach (var t in tabs) t.ShowHidden = show;
+        await ReloadAsync();
+    }
+
+    /// <summary>Smaller, muted column headers on top of the theme's header style (rebuilt when the theme changes).</summary>
+    void ApplyHeaderStyle()
+    {
+        FileGrid.ClearValue(DataGrid.ColumnHeaderStyleProperty);
+        var baseStyle = FileGrid.ColumnHeaderStyle ?? TryFindResource(typeof(DataGridColumnHeader)) as Style;
+        var style = new Style(typeof(DataGridColumnHeader), baseStyle);
+        style.Setters.Add(new Setter(FontSizeProperty, 12.0));
+        style.Setters.Add(new Setter(FontWeightProperty, FontWeights.SemiBold));
+        style.Setters.Add(new Setter(PaddingProperty, new Thickness(9, 0, 8, 0)));
+        style.Setters.Add(new Setter(BackgroundProperty, Brushes.Transparent));
+        if (TryFindResource("BilboMuted") is Brush muted) style.Setters.Add(new Setter(ForegroundProperty, muted));
+        FileGrid.ColumnHeaderStyle = style;
+    }
+
+    #endregion
+
+    #region Navigation
+
+    public async Task<bool> NavigateAsync(string raw, string? focusName = null, bool recordHistory = true)
+    {
+        var tab = active;
+        string path;
+        try
+        {
+            var input = Environment.ExpandEnvironmentVariables(raw.Trim().Trim('"'));
+            if (!Path.IsPathRooted(input) && tab.FolderPath.Length > 0)
+                input = Path.Combine(tab.FolderPath, input);
+            path = PathUtil.Normalize(input);
+        }
+        catch (Exception ex)
+        {
+            ShowError(ex.Message);
+            return false;
+        }
+
+        // A file path: open its folder and put the cursor on it.
+        if (!Directory.Exists(path) && File.Exists(path))
+        {
+            focusName ??= Path.GetFileName(path);
+            path = Path.GetDirectoryName(path)!;
+        }
+
+        string old = tab.FolderPath;
+        bool changed = !PathUtil.Same(old, path);
+
+        var error = await tab.LoadAsync(path);
+        if (error == PanelTab.Superseded) return false;
+        if (error != null)
+        {
+            ShowError(error);
+            return false;
+        }
+
+        if (changed)
+        {
+            tab.Filter = "";
+            if (recordHistory && old.Length > 0)
+            {
+                tab.Back.Push(old);
+                tab.Forward.Clear();
+            }
+            // Going up: put the cursor on the folder we came from.
+            var prefix = PathUtil.WithSeparator(path);
+            if (focusName == null && old.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+                focusName = old[prefix.Length..].Split('\\')[0];
+        }
+        tab.AddHistory(path);
+        var root = Path.GetPathRoot(path);
+        if (!string.IsNullOrEmpty(root)) lastPathPerDrive[root] = path;
+
+        if (active == tab) Bind(focusName, IsActivePanel);
+        return true;
+    }
+
+    public async Task ReloadAsync(string? focusName = null)
+    {
+        var tab = active;
+        bool hadFocus = FileGrid.IsKeyboardFocusWithin;
+        var selected = FileGrid.SelectedItems.Cast<FileItem>().Select(i => i.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        focusName ??= FocusedItem?.Name;
+        // Keep calculated folder sizes across refreshes.
+        var sizes = tab.Items.Where(i => i.IsDirectory && !i.IsParent && i.Size >= 0)
+                             .ToDictionary(i => i.Name, i => i.Size, StringComparer.OrdinalIgnoreCase);
+
+        string path = tab.FolderPath;
+        if (!Directory.Exists(path))
+            path = PathUtil.ExistingAncestor(path) ?? Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+
+        var error = await tab.LoadAsync(path);
+        if (error != null || active != tab) return;
+
+        foreach (var item in tab.Items)
+            if (item.IsDirectory && sizes.TryGetValue(item.Name, out var s)) item.Size = s;
+
+        Bind(focusName, hadFocus);
+        if (selected.Count > 1)
+            foreach (var item in tab.View.Cast<FileItem>())
+                if (selected.Contains(item.Name) && !FileGrid.SelectedItems.Contains(item))
+                    FileGrid.SelectedItems.Add(item);
+    }
+
+    public Task GoUpAsync()
+    {
+        var parent = Directory.GetParent(active.FolderPath);
+        return parent == null ? Task.CompletedTask : NavigateAsync(parent.FullName);
+    }
+
+    public async Task GoBackAsync()
+    {
+        var tab = active;
+        if (tab.Back.Count == 0) return;
+        var current = tab.FolderPath;
+        if (await NavigateAsync(tab.Back.Pop(), null, recordHistory: false))
+            tab.Forward.Push(current);
+    }
+
+    public async Task GoForwardAsync()
+    {
+        var tab = active;
+        if (tab.Forward.Count == 0) return;
+        var current = tab.FolderPath;
+        if (await NavigateAsync(tab.Forward.Pop(), null, recordHistory: false))
+            tab.Back.Push(current);
+    }
+
+    public void OpenItem(FileItem item)
+    {
+        if (item.IsParent) _ = GoUpAsync();
+        else if (item.IsDirectory) _ = NavigateAsync(item.FullPath);
+        else
+        {
+            try { ShellOps.Open(item.FullPath); }
+            catch (Exception ex) { ShowError(ex.Message); }
+        }
+    }
+
+    /// <summary>Puts the listing of the active tab into the grid and restores the cursor.</summary>
+    void Bind(string? focusName, bool takeFocus)
+    {
+        cursorItem = null;
+        markedItems.Clear();
+        FileGrid.ItemsSource = active.View;
+        UpdateSortGlyphs();
+        HidePathBox();
+        BuildCrumbs();
+        if (FilterBox.Text != active.Filter) FilterBox.Text = active.Filter;
+        Watch(active.FolderPath);
+        UpdateFreeSpace();
+        RecalcTotals();
+
+        var item = FindByName(focusName) ?? active.View.Cast<FileItem>().FirstOrDefault();
+        if (item != null) FocusItem(item, takeFocus);
+        else if (takeFocus) FileGrid.Focus();
+
+        UpdateStatus();
+        PathChanged?.Invoke(this);
+    }
+
+    FileItem? FindByName(string? name) =>
+        name == null ? null : active.View.Cast<FileItem>().FirstOrDefault(i => string.Equals(i.Name, name, StringComparison.OrdinalIgnoreCase));
+
+    #endregion
+
+    #region Breadcrumb + typed path
+
+    void BuildCrumbs()
+    {
+        var path = active.FolderPath;
+        var root = Path.GetPathRoot(path) ?? path;
+        var rest = path.Length > root.Length ? path[root.Length..] : "";
+        var segments = rest.Split('\\', StringSplitOptions.RemoveEmptyEntries);
+
+        var rootLabel = root.TrimEnd('\\');
+        var list = new List<Crumb> { new(rootLabel.Length > 0 ? rootLabel : root, root, true, segments.Length == 0) };
+        var acc = root;
+        for (int i = 0; i < segments.Length; i++)
+        {
+            acc = Path.Combine(acc, segments[i]);
+            list.Add(new Crumb(segments[i], acc, false, i == segments.Length - 1));
+        }
+        Crumbs.ItemsSource = list;
+        // Long paths: keep the current folder in view.
+        Dispatcher.BeginInvoke(() => CrumbScroll.ScrollToRightEnd(), DispatcherPriority.Loaded);
+    }
+
+    void Crumb_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { Tag: string path }) _ = NavigateAsync(path);
+    }
+
+    /// <summary>Switches the breadcrumb into an editable path box (Ctrl+L, or click empty space).</summary>
+    public void FocusPath()
+    {
+        PathBox.Text = active.FolderPath;
+        CrumbScroll.Visibility = Visibility.Hidden;
+        PathBox.Visibility = Visibility.Visible;
+        PathBox.Focus();
+        PathBox.SelectAll();
+    }
+
+    void HidePathBox()
+    {
+        PathBox.Visibility = Visibility.Collapsed;
+        CrumbScroll.Visibility = Visibility.Visible;
+    }
+
+    void CrumbHost_MouseLeftButtonUp(object sender, MouseButtonEventArgs e)
+    {
+        if (PathBox.Visibility != Visibility.Visible) FocusPath();
+    }
+
+    void PathBox_KeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Enter)
+        {
+            var text = PathBox.Text;
+            HidePathBox();
+            _ = NavigateAsync(text);
+            e.Handled = true;
+        }
+        else if (e.Key == Key.Escape)
+        {
+            HidePathBox();
+            FocusGrid();
+            e.Handled = true;
+        }
+    }
+
+    void PathBox_LostKeyboardFocus(object sender, KeyboardFocusChangedEventArgs e) => HidePathBox();
+
+    /// <summary>Drive list (Alt+F1 / Alt+F2), shown under the path bar.</summary>
+    public void OpenDriveList()
+    {
+        var menu = new ContextMenu { PlacementTarget = CrumbHost, Placement = PlacementMode.Bottom };
+        foreach (var d in DriveInfo.GetDrives())
+        {
+            var (label, free, _) = DriveText.Describe(d);
+            var item = new MenuItem
+            {
+                Header = $"{label}    {free}".Replace("_", "__"),
+                Icon = new Image { Source = ShellIcons.GetDrive(d.Name), Width = 16, Height = 16 },
+            };
+            var root = d.Name;
+            item.Click += (_, _) =>
+            {
+                var target = lastPathPerDrive.TryGetValue(root, out var p) && Directory.Exists(p) ? p : root;
+                _ = NavigateAsync(target);
+            };
+            menu.Items.Add(item);
+        }
+        menu.IsOpen = true;
+    }
+
+    #endregion
+
+    #region Tabs
+
+    public async Task NewTabAsync(string? path = null)
+    {
+        var tab = CreateTab(path ?? active.FolderPath, active.SortMember, active.SortDirection);
+        tabs.Insert(tabs.IndexOf(active) + 1, tab);
+        await SwitchToTabAsync(tab);
+    }
+
+    public async Task CloseTabAsync(PanelTab? tab = null)
+    {
+        tab ??= active;
+        if (tabs.Count <= 1) return;
+        if (tab == active)
+        {
+            int i = tabs.IndexOf(tab);
+            await SwitchToTabAsync(tabs[i + 1 < tabs.Count ? i + 1 : i - 1]);
+        }
+        tabs.Remove(tab);
+    }
+
+    public Task CycleTabAsync(int delta)
+    {
+        if (tabs.Count < 2) return Task.CompletedTask;
+        int i = (tabs.IndexOf(active) + delta + tabs.Count) % tabs.Count;
+        return SwitchToTabAsync(tabs[i]);
+    }
+
+    async Task SwitchToTabAsync(PanelTab tab)
+    {
+        if (active != null && active != tab) active.LastFocusedName = FocusedItem?.Name;
+        active = tab;
+        UpdateTabStates();
+
+        // Always re-read: inactive tabs are not watched for changes.
+        var error = await tab.LoadAsync(tab.FolderPath);
+        if (error == PanelTab.Superseded || active != tab) return;
+        if (error != null)
+        {
+            var fallback = PathUtil.ExistingAncestor(tab.FolderPath) ?? Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+            if (await tab.LoadAsync(fallback) != null || active != tab) return;
+        }
+        tab.AddHistory(tab.FolderPath);
+        Bind(tab.LastFocusedName, IsActivePanel);
+    }
+
+    void UpdateTabStates()
+    {
+        foreach (var t in tabs)
+        {
+            t.IsCurrent = t == active;
+            t.IsHighlighted = t.IsCurrent && IsActivePanel;
+        }
+    }
+
+    void Tab_Click(object sender, RoutedEventArgs e)
+    {
+        Activated?.Invoke(this);
+        if (sender is FrameworkElement { Tag: PanelTab t } && t != active) _ = SwitchToTabAsync(t);
+        else FocusGrid();
+    }
+
+    void TabClose_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { Tag: PanelTab t }) _ = CloseTabAsync(t);
+    }
+
+    void TabsList_PreviewMouseUp(object sender, MouseButtonEventArgs e)
+    {
+        if (e.ChangedButton != MouseButton.Middle) return;
+        if ((e.OriginalSource as FrameworkElement)?.DataContext is PanelTab t)
+        {
+            _ = CloseTabAsync(t);
+            e.Handled = true;
+        }
+    }
+
+    #endregion
+
+    #region Cursor, marks, focus, sizes
+
+    /// <summary>Selected items (excluding ".."), or the item under the cursor if nothing is selected.</summary>
+    public IReadOnlyList<FileItem> GetTargets()
+    {
+        var list = FileGrid.SelectedItems.Cast<FileItem>().Where(i => !i.IsParent).ToList();
+        if (list.Count == 0 && FileGrid.CurrentItem is FileItem { IsParent: false } current) list.Add(current);
+        return list;
+    }
+
+    /// <summary>Items currently listed (filter applied), without "..".</summary>
+    public IEnumerable<FileItem> VisibleItems => active.View.Cast<FileItem>().Where(i => !i.IsParent);
+
+    /// <summary>Selects exactly the listed names (cursor stays put; first match is scrolled into view).</summary>
+    public void SelectByNames(ICollection<string> names)
+    {
+        var set = new HashSet<string>(names, StringComparer.OrdinalIgnoreCase);
+        FileGrid.SelectedItems.Clear();
+        FileItem? first = null;
+        foreach (var item in VisibleItems)
+        {
+            if (!set.Contains(item.Name)) continue;
+            FileGrid.SelectedItems.Add(item);
+            first ??= item;
+        }
+        if (first != null) FileGrid.ScrollIntoView(first);
+        UpdateMarks();
+        UpdateStatus();
+        SelectionInfoChanged?.Invoke(this);
+    }
+
+    /// <summary>Name of the item to put the cursor on after the given items disappear.</summary>
+    public string? NeighborName(IReadOnlyList<FileItem> removing)
+    {
+        var set = removing.ToHashSet();
+        var list = active.View.Cast<FileItem>().ToList();
+        int last = list.FindLastIndex(set.Contains);
+        for (int i = last + 1; i < list.Count; i++) if (!set.Contains(list[i])) return list[i].Name;
+        for (int i = last - 1; i >= 0; i--) if (!set.Contains(list[i])) return list[i].Name;
+        return null;
+    }
+
+    void FileGrid_CurrentCellChanged(object? sender, EventArgs e)
+    {
+        var current = FileGrid.CurrentItem as FileItem;
+        if (cursorItem != current)
+        {
+            if (cursorItem != null) cursorItem.IsCursor = false;
+            cursorItem = current;
+            if (current != null) current.IsCursor = true;
+        }
+        UpdateMarks();
+        UpdateStatus();
+        SelectionInfoChanged?.Invoke(this);
+    }
+
+    void FileGrid_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        UpdateMarks();
+        UpdateStatus();
+        SelectionInfoChanged?.Invoke(this);
+    }
+
+    /// <summary>
+    /// A row shows as "marked" (check + tint) when it is part of a multi-selection,
+    /// or selected while the cursor is elsewhere. A lone cursor row is just the cursor.
+    /// </summary>
+    void UpdateMarks()
+    {
+        foreach (var item in markedItems) item.IsMarked = false;
+        markedItems.Clear();
+        int count = FileGrid.SelectedItems.Count;
+        foreach (FileItem item in FileGrid.SelectedItems)
+        {
+            if (item.IsParent || (count == 1 && item == cursorItem)) continue;
+            item.IsMarked = true;
+            markedItems.Add(item);
+        }
+    }
+
+    void FocusItem(FileItem item, bool takeFocus)
+    {
+        FileGrid.SelectedItem = item;
+        FileGrid.CurrentCell = new DataGridCellInfo(item, FileGrid.Columns[0]);
+        FileGrid.ScrollIntoView(item);
+        if (takeFocus) FocusCell(item);
+    }
+
+    void FocusCell(FileItem item)
+    {
+        FileGrid.UpdateLayout();
+        if (FileGrid.ItemContainerGenerator.ContainerFromItem(item) is DataGridRow row
+            && FindChild<DataGridCell>(row) is { } cell)
+            cell.Focus();
+        else
+            FileGrid.Focus();
+    }
+
+    /// <summary>Gives keyboard focus back to the grid without changing the selection.</summary>
+    public void FocusGrid()
+    {
+        if (FocusedItem is { } item && active.View.Contains(item))
+        {
+            FileGrid.ScrollIntoView(item);
+            FocusCell(item);
+        }
+        else if (active.View.Cast<FileItem>().FirstOrDefault() is { } first)
+            FocusItem(first, true);
+        else
+            FileGrid.Focus();
+    }
+
+    public void FocusFilter() { FilterBox.Focus(); FilterBox.SelectAll(); }
+
+    public async Task CalcSizesAsync(IEnumerable<FileItem> items)
+    {
+        foreach (var dir in items.Where(i => i.IsDirectory && !i.IsParent).ToList())
+        {
+            dir.BeginSizeCalc();
+            dir.EndSizeCalc(await Task.Run(() => PathUtil.DirectorySize(dir.FullPath)));
+        }
+        UpdateStatus();
+    }
+
+    public Task CalcAllSizesAsync() => CalcSizesAsync(active.View.Cast<FileItem>());
+
+    void ToggleCurrentAndMoveDown()
+    {
+        if (FileGrid.CurrentItem is not FileItem item) return;
+        if (!item.IsParent)
+        {
+            if (FileGrid.SelectedItems.Contains(item)) FileGrid.SelectedItems.Remove(item);
+            else FileGrid.SelectedItems.Add(item);
+        }
+        var list = active.View.Cast<FileItem>().ToList();
+        int idx = list.IndexOf(item);
+        if (idx >= 0 && idx + 1 < list.Count)
+        {
+            var next = list[idx + 1];
+            FileGrid.CurrentCell = new DataGridCellInfo(next, FileGrid.Columns[0]);
+            FileGrid.ScrollIntoView(next);
+            FocusCell(next);
+        }
+    }
+
+    #endregion
+
+    #region Status
+
+    void RecalcTotals()
+    {
+        visibleBytes = 0;
+        visibleFiles = visibleDirs = 0;
+        foreach (FileItem i in active.View)
+        {
+            if (i.IsParent) continue;
+            if (i.IsDirectory) visibleDirs++;
+            else { visibleFiles++; visibleBytes += i.Size; }
+        }
+    }
+
+    void UpdateFreeSpace()
+    {
+        FreeText.Text = "";
+        MeterFill.Width = 0;
+        try
+        {
+            var root = Path.GetPathRoot(active.FolderPath);
+            if (!string.IsNullOrEmpty(root) && !root.StartsWith(@"\\"))
+            {
+                var drive = new DriveInfo(root);
+                if (drive.IsReady)
+                {
+                    FreeText.Text = $"{Format.Size(drive.AvailableFreeSpace)} free";
+                    MeterFill.Width = MeterWidth * (1 - (double)drive.TotalFreeSpace / Math.Max(1, drive.TotalSize));
+                }
+            }
+        }
+        catch { /* not a local drive */ }
+    }
+
+    void UpdateStatus()
+    {
+        int files = 0, dirs = 0;
+        long bytes = 0;
+        foreach (var i in markedItems)
+        {
+            if (i.IsDirectory) { dirs++; if (i.Size > 0) bytes += i.Size; }
+            else { files++; bytes += i.Size; }
+        }
+        int total = visibleFiles + visibleDirs;
+        if (files + dirs > 0)
+        {
+            StatusMain.Text = $"{files + dirs} selected · {Format.Size(bytes)}";
+            StatusMain.FontWeight = FontWeights.SemiBold;
+            StatusMain.SetResourceReference(TextElement.ForegroundProperty, "BilboText");
+            StatusDetail.Text = $"of {total} items";
+        }
+        else
+        {
+            StatusMain.Text = total == 1 ? "1 item" : $"{total} items";
+            StatusMain.FontWeight = FontWeights.Normal;
+            StatusMain.SetResourceReference(TextElement.ForegroundProperty, "BilboText2");
+            StatusDetail.Text = $"{visibleDirs} folders · {visibleFiles} files · {Format.Size(visibleBytes)}";
+        }
+    }
+
+    #endregion
+
+    #region File system watcher
+
+    void Watch(string path)
+    {
+        if (watcher != null && PathUtil.Same(watcher.Path, path)) return;
+        watcher?.Dispose();
+        watcher = null;
+        try
+        {
+            var w = new FileSystemWatcher(path)
+            {
+                NotifyFilter = NotifyFilters.FileName | NotifyFilters.DirectoryName | NotifyFilters.Size
+                             | NotifyFilters.LastWrite | NotifyFilters.Attributes,
+                InternalBufferSize = 64 * 1024,
+            };
+            FileSystemEventHandler changed = (_, _) => Dispatcher.BeginInvoke(ScheduleRefresh);
+            w.Created += changed;
+            w.Deleted += changed;
+            w.Changed += changed;
+            w.Renamed += (_, _) => Dispatcher.BeginInvoke(ScheduleRefresh);
+            w.Error += (_, _) => Dispatcher.BeginInvoke(ScheduleRefresh);
+            w.EnableRaisingEvents = true;
+            watcher = w;
+        }
+        catch { /* some locations cannot be watched */ }
+    }
+
+    /// <summary>Debounced: refreshes after 400 ms without further changes.</summary>
+    void ScheduleRefresh()
+    {
+        refreshTimer.Stop();
+        refreshTimer.Start();
+    }
+
+    #endregion
+
+    #region Toolbar + filter
+
+    void Back_Click(object sender, RoutedEventArgs e) => _ = GoBackAsync();
+    void Forward_Click(object sender, RoutedEventArgs e) => _ = GoForwardAsync();
+    void Up_Click(object sender, RoutedEventArgs e) => _ = GoUpAsync();
+    void NewTab_Click(object sender, RoutedEventArgs e) => _ = NewTabAsync();
+
+    void History_Click(object sender, MouseButtonEventArgs e)
+    {
+        var menu = new ContextMenu { PlacementTarget = (UIElement)sender, Placement = PlacementMode.Bottom };
+        foreach (var path in active.History)
+        {
+            var item = new MenuItem
+            {
+                Header = path.Replace("_", "__"),
+                FontWeight = PathUtil.Same(path, active.FolderPath) ? FontWeights.SemiBold : FontWeights.Normal,
+            };
+            item.Click += (_, _) => _ = NavigateAsync(path);
+            menu.Items.Add(item);
+        }
+        if (menu.Items.Count == 0) menu.Items.Add(new MenuItem { Header = "(no recent folders)", IsEnabled = false });
+        menu.IsOpen = true;
+        e.Handled = true;
+    }
+
+    void FilterBox_TextChanged(object sender, TextChangedEventArgs e)
+    {
+        if (active == null) return;
+        active.Filter = FilterBox.Text;
+        RecalcTotals();
+        UpdateStatus();
+    }
+
+    void FilterBox_KeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Escape)
+        {
+            FilterBox.Text = "";
+            FocusGrid();
+            e.Handled = true;
+        }
+        else if (e.Key is Key.Enter or Key.Down)
+        {
+            var first = active.View.Cast<FileItem>().FirstOrDefault(i => !i.IsParent) ?? active.View.Cast<FileItem>().FirstOrDefault();
+            if (first != null) FocusItem(first, true);
+            e.Handled = true;
+        }
+    }
+
+    #endregion
+
+    #region Grid keyboard
+
+    void FileGrid_PreviewKeyDown(object sender, KeyEventArgs e)
+    {
+        var key = e.Key == Key.System ? e.SystemKey : e.Key;
+        var mods = Keyboard.Modifiers;
+        var items = active.View.Cast<FileItem>();
+
+        switch (key)
+        {
+            case Key.Enter when mods == ModifierKeys.None:
+                if (FocusedItem is { } item) OpenItem(item);
+                break;
+            case Key.Back when mods == ModifierKeys.None:
+            case Key.Up when mods == ModifierKeys.Alt:
+            case Key.PageUp when mods == ModifierKeys.Control:
+                _ = GoUpAsync();
+                break;
+            case Key.Left when mods == ModifierKeys.Alt:
+                _ = GoBackAsync();
+                break;
+            case Key.Right when mods == ModifierKeys.Alt:
+                _ = GoForwardAsync();
+                break;
+            case Key.Space when mods == ModifierKeys.None:
+                if (FocusedItem is { IsDirectory: true, IsParent: false } dir) _ = CalcSizesAsync([dir]);
+                break;
+            case Key.Insert when mods == ModifierKeys.None:
+                ToggleCurrentAndMoveDown();
+                break;
+            case Key.Home when mods == ModifierKeys.None:
+                if (items.FirstOrDefault() is { } first) FocusItem(first, true);
+                break;
+            case Key.End when mods == ModifierKeys.None:
+                if (items.LastOrDefault() is { } last) FocusItem(last, true);
+                break;
+            case Key.Apps:
+            case Key.F10 when mods == ModifierKeys.Shift:
+                RequestContextMenu();
+                break;
+            case Key.Escape when active.Filter.Length > 0:
+                FilterBox.Text = "";
+                break;
+            default:
+                return;
+        }
+        e.Handled = true;
+    }
+
+    /// <summary>Type-ahead: typing jumps to the first name starting with the typed text.</summary>
+    void FileGrid_PreviewTextInput(object sender, TextCompositionEventArgs e)
+    {
+        if (string.IsNullOrEmpty(e.Text) || char.IsControl(e.Text[0])) return;
+        if ((Keyboard.Modifiers & (ModifierKeys.Control | ModifierKeys.Alt)) != 0) return;
+
+        var now = DateTime.Now;
+        if ((now - typeAheadAt).TotalMilliseconds > 900) typeAhead = "";
+        typeAheadAt = now;
+        if (typeAhead.Length == 0 && e.Text == " ") return;
+
+        typeAhead += e.Text;
+        var match = active.View.Cast<FileItem>()
+            .FirstOrDefault(i => !i.IsParent && i.Name.StartsWith(typeAhead, StringComparison.OrdinalIgnoreCase));
+        if (match != null) FocusItem(match, true);
+        e.Handled = true;
+    }
+
+    void FileGrid_Sorting(object sender, DataGridSortingEventArgs e)
+    {
+        e.Handled = true;
+        var member = e.Column.SortMemberPath;
+        var direction = active.SortMember == member && active.SortDirection == ListSortDirection.Ascending
+            ? ListSortDirection.Descending
+            : ListSortDirection.Ascending;
+        var focused = FocusedItem;
+        active.SetSort(member, direction);
+        UpdateSortGlyphs();
+        if (focused != null) FileGrid.ScrollIntoView(focused);
+    }
+
+    /// <summary>Narrow panel: drop the Type column so names keep their room.</summary>
+    void FileGrid_SizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        var visibility = e.NewSize.Width < 620 ? Visibility.Collapsed : Visibility.Visible;
+        if (TypeColumn.Visibility != visibility) TypeColumn.Visibility = visibility;
+    }
+
+    void UpdateSortGlyphs()
+    {
+        foreach (var col in FileGrid.Columns)
+            col.SortDirection = col.SortMemberPath == active.SortMember ? active.SortDirection : null;
+    }
+
+    #endregion
+
+    #region Mouse: activation, double-click, context menu, drag & drop
+
+    void Panel_PreviewMouseDown(object sender, MouseButtonEventArgs e)
+    {
+        Activated?.Invoke(this);
+        if (e.ChangedButton == MouseButton.XButton1) { _ = GoBackAsync(); e.Handled = true; }
+        else if (e.ChangedButton == MouseButton.XButton2) { _ = GoForwardAsync(); e.Handled = true; }
+    }
+
+    void FileGrid_PreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+    {
+        pressedItem = null;
+        selectOnMouseUp = false;
+        if (FindAncestor<ScrollBar>(e.OriginalSource) != null || FindAncestor<DataGridColumnHeader>(e.OriginalSource) != null) return;
+        var row = FindAncestor<DataGridRow>(e.OriginalSource);
+        if (row?.Item is not FileItem item) return;
+
+        if (e.ClickCount == 2)
+        {
+            OpenItem(item);
+            e.Handled = true;
+            return;
+        }
+
+        dragStart = e.GetPosition(FileGrid);
+        pressedItem = item;
+
+        // Keep a multi-selection intact so it can be dragged; collapse it on mouse-up if no drag happened.
+        if (row.IsSelected && FileGrid.SelectedItems.Count > 1 && Keyboard.Modifiers == ModifierKeys.None)
+        {
+            selectOnMouseUp = true;
+            if (!FileGrid.IsKeyboardFocusWithin) FileGrid.Focus();
+            e.Handled = true;
+        }
+    }
+
+    void FileGrid_PreviewMouseLeftButtonUp(object sender, MouseButtonEventArgs e)
+    {
+        if (selectOnMouseUp && pressedItem != null) FocusItem(pressedItem, true);
+        selectOnMouseUp = false;
+        pressedItem = null;
+    }
+
+    void FileGrid_PreviewMouseMove(object sender, MouseEventArgs e)
+    {
+        if (e.LeftButton != MouseButtonState.Pressed || pressedItem is null || pressedItem.IsParent) return;
+        var delta = e.GetPosition(FileGrid) - dragStart;
+        if (Math.Abs(delta.X) < SystemParameters.MinimumHorizontalDragDistance &&
+            Math.Abs(delta.Y) < SystemParameters.MinimumVerticalDragDistance) return;
+
+        IReadOnlyList<FileItem> dragged = FileGrid.SelectedItems.Contains(pressedItem) ? GetTargets() : [pressedItem];
+        var paths = dragged.Select(i => i.FullPath).ToArray();
+        pressedItem = null;
+        selectOnMouseUp = false;
+        if (paths.Length == 0) return;
+        DragDrop.DoDragDrop(FileGrid, new DataObject(DataFormats.FileDrop, paths),
+            DragDropEffects.Copy | DragDropEffects.Move | DragDropEffects.Link);
+    }
+
+    void FileGrid_DragOver(object sender, DragEventArgs e)
+    {
+        e.Effects = ComputeDropEffect(e, out _);
+        e.Handled = true;
+    }
+
+    void FileGrid_Drop(object sender, DragEventArgs e)
+    {
+        var effect = ComputeDropEffect(e, out var target);
+        // Report "copy" back to the source even for moves: we move the files ourselves (asynchronously),
+        // and a reported "move" can make Explorer delete the originals itself before we're done.
+        e.Effects = effect == DragDropEffects.None ? DragDropEffects.None : DragDropEffects.Copy;
+        e.Handled = true;
+        if (effect == DragDropEffects.None) return;
+        var files = (string[])e.Data.GetData(DataFormats.FileDrop);
+        Activated?.Invoke(this);
+        FilesDropped?.Invoke(this, files, target, effect == DragDropEffects.Move);
+    }
+
+    DragDropEffects ComputeDropEffect(DragEventArgs e, out string target)
+    {
+        target = active.FolderPath;
+        if (!e.Data.GetDataPresent(DataFormats.FileDrop) || e.Data.GetData(DataFormats.FileDrop) is not string[] { Length: > 0 } files)
+            return DragDropEffects.None;
+
+        if (FindAncestor<DataGridRow>(e.OriginalSource)?.Item is FileItem { IsDirectory: true } dir)
+            target = dir.FullPath;
+
+        var t = target;
+        if (files.Any(f => PathUtil.Same(f, t)) || files.All(f => PathUtil.Same(Path.GetDirectoryName(f), t)))
+            return DragDropEffects.None;
+
+        bool ctrl = (e.KeyStates & DragDropKeyStates.ControlKey) != 0;
+        bool shift = (e.KeyStates & DragDropKeyStates.ShiftKey) != 0;
+        bool sameDrive = string.Equals(Path.GetPathRoot(files[0]), Path.GetPathRoot(target), StringComparison.OrdinalIgnoreCase);
+        var wanted = ctrl ? DragDropEffects.Copy : shift ? DragDropEffects.Move : sameDrive ? DragDropEffects.Move : DragDropEffects.Copy;
+
+        if ((e.AllowedEffects & wanted) != 0) return wanted;
+        return (e.AllowedEffects & DragDropEffects.Copy) != 0 ? DragDropEffects.Copy : DragDropEffects.None;
+    }
+
+    void FileGrid_MouseRightButtonUp(object sender, MouseButtonEventArgs e)
+    {
+        if (FindAncestor<DataGridColumnHeader>(e.OriginalSource) != null) return;
+        var row = FindAncestor<DataGridRow>(e.OriginalSource);
+        if (row?.Item is FileItem { IsParent: false } item)
+        {
+            if (!row.IsSelected) FileGrid.SelectedItem = item;
+            FileGrid.CurrentCell = new DataGridCellInfo(item, FileGrid.Columns[0]);
+            ContextMenuRequested?.Invoke(this, GetTargets().Select(i => i.FullPath).ToList());
+        }
+        else
+        {
+            ContextMenuRequested?.Invoke(this, [active.FolderPath]);
+        }
+        e.Handled = true;
+    }
+
+    void RequestContextMenu()
+    {
+        var targets = GetTargets();
+        ContextMenuRequested?.Invoke(this, targets.Count > 0 ? targets.Select(i => i.FullPath).ToList() : [active.FolderPath]);
+    }
+
+    #endregion
+
+    #region Helpers
+
+    void ShowError(string message) =>
+        MessageBox.Show(Window.GetWindow(this), message, "Bilbo", MessageBoxButton.OK, MessageBoxImage.Warning);
+
+    static T? FindAncestor<T>(object? source) where T : DependencyObject
+    {
+        var d = source as DependencyObject;
+        while (d != null && d is not T)
+            d = d is Visual or Visual3D ? VisualTreeHelper.GetParent(d) : LogicalTreeHelper.GetParent(d);
+        return d as T;
+    }
+
+    static T? FindChild<T>(DependencyObject parent) where T : DependencyObject
+    {
+        int n = VisualTreeHelper.GetChildrenCount(parent);
+        for (int i = 0; i < n; i++)
+        {
+            var child = VisualTreeHelper.GetChild(parent, i);
+            if (child is T t) return t;
+            if (FindChild<T>(child) is { } found) return found;
+        }
+        return null;
+    }
+
+    #endregion
+}

@@ -14,6 +14,9 @@ namespace Bilbo.Controls;
 
 public sealed record DriveItem(string Label, string Path, ImageSource? Icon, string FreeText, double UsedWidth);
 
+public sealed record Shortcut(string Label, string Keys, string Tip);
+public sealed record ShortcutGroup(string Name, Shortcut[] Items);
+
 /// <summary>Left sidebar: favorites (organized in folders, drag & drop) and drives with usage bars.</summary>
 public partial class PlacesRail : UserControl
 {
@@ -32,7 +35,68 @@ public partial class PlacesRail : UserControl
     /// <summary>Favorites were added, removed, renamed or rearranged (time to save).</summary>
     public event Action? FavoritesChanged;
 
-    public PlacesRail() => InitializeComponent();
+    /// <summary>
+    /// The cheat sheet: the most useful shortcuts only (F1 has all of them).
+    /// Keep in sync with MainWindow's key map and FilePanel's grid keys.
+    /// </summary>
+    static readonly ShortcutGroup[] Shortcuts =
+    [
+        new("Navigate", [
+            new("Switch panel", "Tab", "Move between the left and right panel"),
+            new("Parent folder", "Backspace", "Go up one folder (also Alt+Up)"),
+            new("Back / Forward", "Alt+← →", "Folder history of this tab; mouse side buttons work too"),
+            new("Type a path", "Ctrl+L", "Edit the path bar; Enter goes there"),
+            new("Filter", "Ctrl+F", "Show only names containing text, or wildcards like *.jpg;*.png"),
+        ]),
+        new("Files", [
+            new("Rename", "F2", "Rename the item under the cursor"),
+            new("View / Edit", "F3 / F4", "Built-in viewer / your editor"),
+            new("Copy / Move", "F5 / F6", "To the other panel, with conflict options"),
+            new("New folder", "F7", "Use \\ to create nested folders"),
+            new("Delete", "F8", "To the Recycle Bin; Shift+Del deletes permanently"),
+            new("Batch rename", "Ctrl+M", "Rename the selection with a template, find/replace and preview"),
+            new("Copy full path", "Ctrl+Shift+C", "Paths of the selection to the clipboard"),
+        ]),
+        new("Views", [
+            new("Flat view", "Ctrl+Shift+B", "All files in all subfolders in one list; Shift+Enter goes to a file's folder"),
+            new("Space map", "Ctrl+Shift+S", "What uses the space here: biggest first with share bars"),
+            new("Folder size", "Space", "Calculate the size of the folder under the cursor; Esc stops"),
+            new("Preview pane", "Ctrl+Q", "Preview replaces the other panel and follows the cursor"),
+            new("Hidden files", "Ctrl+H", "Show or hide hidden and system files"),
+        ]),
+        new("Two panels", [
+            new("Sync panels", "Ctrl+Y", "Both panels follow each other into matching subfolders"),
+            new("Compare", "Shift+F2", "Selects files that are missing or newer; F5 then copies them"),
+            new("Swap panels", "Ctrl+U", "Exchange the left and right folders"),
+            new("Same folder", "Ctrl+E", "Open this folder in the other panel too"),
+        ]),
+        new("Search", [
+            new("Search / go to", "Ctrl+K", "Instant results from all drives, or type a path"),
+            new("Find files", "Alt+F7", "Search below a folder by name and content"),
+            new("All shortcuts", "F1", "The complete list"),
+        ]),
+    ];
+
+    public PlacesRail()
+    {
+        InitializeComponent();
+        ShortcutGroups.ItemsSource = Shortcuts;
+        ApplyShortcutsCollapsed();
+    }
+
+    void ShortcutsHeader_Click(object sender, RoutedEventArgs e)
+    {
+        App.Settings.ShortcutsCollapsed = !App.Settings.ShortcutsCollapsed;
+        ApplyShortcutsCollapsed();
+        SettingsStore.Save(App.Settings);
+    }
+
+    void ApplyShortcutsCollapsed()
+    {
+        bool collapsed = App.Settings.ShortcutsCollapsed;
+        ShortcutsBody.Visibility = collapsed ? Visibility.Collapsed : Visibility.Visible;
+        ShortcutsChevron.Text = collapsed ? "\uE70E" : "\uE70D"; // chevron up = expand, down = collapse
+    }
 
     Window? Owner => Window.GetWindow(this);
 

@@ -10,6 +10,7 @@ namespace Bilbo.Models;
 public sealed class FileItem : INotifyPropertyChanged
 {
     long size = -1, sizeBeforeCalc = -1;
+    double share;
     bool calculating, isCursor, isMarked;
     DateTime modified;
     FileAttributes attributes;
@@ -39,7 +40,7 @@ public sealed class FileItem : INotifyPropertyChanged
     public long Size
     {
         get => size;
-        set { size = value; OnChanged(); OnChanged(nameof(SizeText)); }
+        set { size = value; OnChanged(); OnChanged(nameof(SizeText)); OnChanged(nameof(ShareText)); }
     }
 
     /// <summary>The keyboard cursor row of its panel.</summary>
@@ -57,6 +58,22 @@ public sealed class FileItem : INotifyPropertyChanged
     }
 
     public string DisplayName => IsParent ? ".." : Name;
+
+    /// <summary>Flat view: the folder below the listed one that holds this file ("" = the listed folder itself).</summary>
+    public string RelativeFolder { get; set; } = "";
+
+    /// <summary>Space map: this item's part of the listed total (0..1).</summary>
+    public double Share
+    {
+        get => share;
+        set { if (Math.Abs(share - value) > 0.0001) { share = value; OnChanged(); OnChanged(nameof(ShareText)); } }
+    }
+
+    public string ShareText =>
+        IsParent || size <= 0 ? "" :
+        share >= 0.0995 ? (share * 100).ToString("0") + "%" :
+        share >= 0.001 ? (share * 100).ToString("0.0") + "%" :
+        "<0.1%";
     public string Extension => IsDirectory ? "" : Path.GetExtension(Name).TrimStart('.');
     public string Folder => Path.GetDirectoryName(FullPath) ?? "";
 

@@ -24,7 +24,7 @@ public static class ThemeService
         ["BilboStroke"] = "#3A3A3A", ["BilboStrokeSoft"] = "#313131",
         ["BilboText"] = "#F3F3F3", ["BilboText2"] = "#CFCFCF", ["BilboMuted"] = "#A8A8A8",
         ["BilboTrack"] = "#3A3A3A", ["BilboKbd"] = "#3B3B3B", ["BilboIdleCursor"] = "#363636",
-        ["BilboHover"] = "#303030", ["BilboPressed"] = "#383838", ["BilboDanger"] = "#FF8A80",
+        ["BilboHover"] = "#303030", ["BilboPressed"] = "#383838", ["BilboDanger"] = "#FF8A80", ["BilboWarn"] = "#FFC46B",
     };
 
     static readonly Dictionary<string, string> Light = new()
@@ -35,7 +35,7 @@ public static class ThemeService
         ["BilboStroke"] = "#D6D6D6", ["BilboStrokeSoft"] = "#ECECEC",
         ["BilboText"] = "#1A1A1A", ["BilboText2"] = "#3B3B3B", ["BilboMuted"] = "#5E5E5E",
         ["BilboTrack"] = "#E0E0E0", ["BilboKbd"] = "#ECECEC", ["BilboIdleCursor"] = "#E9E9E9",
-        ["BilboHover"] = "#F0F0F0", ["BilboPressed"] = "#E6E6E6", ["BilboDanger"] = "#C62828",
+        ["BilboHover"] = "#F0F0F0", ["BilboPressed"] = "#E6E6E6", ["BilboDanger"] = "#C62828", ["BilboWarn"] = "#8A5200",
     };
 
     public static void Apply(string? mode)

@@ -47,8 +47,9 @@ public partial class FilePanel : UserControl
     PanelTab active = null!;
     FileSystemWatcher? watcher;
     FileItem? cursorItem;
-    CancellationTokenSource? sizeCts;
+    CancellationTokenSource? sizeCts, flatCts;
     int loadsRunning, sizeRuns;
+    long spaceTotal;
 
     string typeAhead = "";
     DateTime typeAheadAt;
@@ -115,8 +116,8 @@ public partial class FilePanel : UserControl
     {
         Tabs = tabs.Select(t => t.FolderPath).ToList(),
         ActiveTab = tabs.IndexOf(active),
-        SortMember = active.SortMember,
-        SortDescending = active.SortDirection == ListSortDirection.Descending,
+        SortMember = active.NormalSort.Member,
+        SortDescending = active.NormalSort.Direction == ListSortDirection.Descending,
     };
 
     PanelTab CreateTab(string path, string sortMember, ListSortDirection direction)
@@ -186,7 +187,11 @@ public partial class FilePanel : UserControl
 
         string old = tab.FolderPath;
         bool changed = !PathUtil.Same(old, path);
-        if (changed) CancelSizeCalc();
+        if (changed)
+        {
+            CancelSizeCalc();
+            tab.FlatView = false; // flat view belongs to the folder it was opened on
+        }
 
         var error = await LoadTabAsync(tab, path);
         if (error == PanelTab.Superseded) return false;
@@ -292,8 +297,9 @@ public partial class FilePanel : UserControl
         HidePathBox();
         BuildCrumbs();
         if (FilterBox.Text != active.Filter) FilterBox.Text = active.Filter;
-        Watch(active.FolderPath);
+        Watch(active.FlatView ? null : active.FolderPath); // flat view is a snapshot
         UpdateFreeSpace();
+        UpdateModeUi();
         RecalcTotals();
 
         var item = FindByName(focusName) ?? active.View.Cast<FileItem>().FirstOrDefault();
@@ -302,6 +308,7 @@ public partial class FilePanel : UserControl
 
         UpdateStatus();
         PathChanged?.Invoke(this);
+        if (active.SpaceMap) _ = CalcSizesAsync(UnknownSizeFolders());
     }
 
     FileItem? FindByName(string? name) =>
@@ -405,7 +412,7 @@ public partial class FilePanel : UserControl
 
     public async Task NewTabAsync(string? path = null)
     {
-        var tab = CreateTab(path ?? active.FolderPath, active.SortMember, active.SortDirection);
+        var tab = CreateTab(path ?? active.FolderPath, active.NormalSort.Member, active.NormalSort.Direction);
         tabs.Insert(tabs.IndexOf(active) + 1, tab);
         await SwitchToTabAsync(tab);
     }
@@ -615,11 +622,12 @@ public partial class FilePanel : UserControl
         {
             while (!token.IsCancellationRequested && queue.TryDequeue(out var dir))
             {
-                var progress = new Progress<long>(bytes => { dir.ReportSizeProgress(bytes); UpdateStatus(); });
+                var progress = new Progress<long>(bytes => { dir.ReportSizeProgress(bytes); UpdateShares(); UpdateStatus(); });
                 try
                 {
                     long size = await Task.Run(() => PathUtil.DirectorySize(dir.FullPath, token, progress), token);
                     dir.EndSizeCalc(size);
+                    UpdateShares();
                     UpdateStatus();
                 }
                 catch (OperationCanceledException) { dir.CancelSizeCalc(); }
@@ -628,7 +636,10 @@ public partial class FilePanel : UserControl
         await Task.WhenAll(Enumerable.Range(0, Math.Min(MaxParallelSizes, dirs.Count)).Select(_ => Worker()));
         foreach (var d in queue) d.CancelSizeCalc(); // never started
         if (--sizeRuns == 0 && sizeCts == cts) sizeCts = null;
+        UpdateShares();
         UpdateStatus();
+        // Space map: sizes are known now, so sort biggest first (once, rather than rows jumping while they count).
+        if (!token.IsCancellationRequested && active.SpaceMap && sizeRuns == 0) Resort();
     }
 
     /// <summary>True while folder sizes are being calculated (Esc stops them).</summary>
@@ -643,6 +654,82 @@ public partial class FilePanel : UserControl
     }
 
     public Task CalcAllSizesAsync() => CalcSizesAsync(active.View.Cast<FileItem>());
+
+    List<FileItem> UnknownSizeFolders() => active.View.Cast<FileItem>().Where(i => i.IsDirectory && !i.IsParent && i.Size < 0).ToList();
+
+    #endregion
+
+    #region Flat view + space map
+
+    /// <summary>Toggles flat view (all files below this folder) for the current tab.</summary>
+    public async Task ToggleFlatViewAsync()
+    {
+        active.FlatView = !active.FlatView;
+        await ReloadAsync();
+    }
+
+    /// <summary>Toggles the space map: biggest first, share bars, folder sizes calculated automatically.</summary>
+    public void ToggleSpaceMap()
+    {
+        var focused = FocusedItem;
+        active.SpaceMap = !active.SpaceMap;
+        UpdateSortGlyphs();
+        UpdateModeUi();
+        RecalcTotals();
+        UpdateShares();
+        UpdateStatus();
+        if (focused != null && active.View.Contains(focused)) FocusItem(focused, FileGrid.IsKeyboardFocusWithin);
+        if (active.SpaceMap) _ = CalcSizesAsync(UnknownSizeFolders());
+    }
+
+    /// <summary>True while a flat view is scanning (Esc stops it and shows what was found).</summary>
+    public bool IsScanningFlat => flatCts != null;
+
+    public void StopFlatScan() => flatCts?.Cancel();
+
+    void UpdateModeUi()
+    {
+        FolderColumn.Visibility = active.FlatView ? Visibility.Visible : Visibility.Collapsed;
+        ShareColumn.Visibility = active.SpaceMap ? Visibility.Visible : Visibility.Collapsed;
+        UpdateTypeColumn(FileGrid.ActualWidth);
+        SetToggle(FlatButton, active.FlatView);
+        SetToggle(SpaceButton, active.SpaceMap);
+
+        static void SetToggle(Button b, bool on)
+        {
+            if (on) b.SetResourceReference(BackgroundProperty, "BilboSegmentOn");
+            else b.ClearValue(BackgroundProperty);
+        }
+    }
+
+    /// <summary>Space map: each listed item's part of the total (folders count once their size is known).</summary>
+    void UpdateShares()
+    {
+        if (!active.SpaceMap) return;
+        long total = 0;
+        foreach (FileItem i in active.View) if (!i.IsParent && i.Size > 0) total += i.Size;
+        spaceTotal = total;
+        foreach (FileItem i in active.View) i.Share = total > 0 && i.Size > 0 ? (double)i.Size / total : 0;
+    }
+
+    /// <summary>Re-applies the sort, keeping the selection and the cursor.</summary>
+    void Resort()
+    {
+        var focused = FocusedItem;
+        bool hadFocus = FileGrid.IsKeyboardFocusWithin;
+        var selected = FileGrid.SelectedItems.Cast<FileItem>().ToList();
+        active.View.Refresh();
+        if (selected.Count > 1)
+        {
+            foreach (var s in selected) if (!FileGrid.SelectedItems.Contains(s)) FileGrid.SelectedItems.Add(s);
+            if (focused != null) FileGrid.CurrentCell = new DataGridCellInfo(focused, FileGrid.Columns[0]);
+        }
+        else if (focused != null && active.View.Contains(focused))
+        {
+            FocusItem(focused, hadFocus);
+        }
+        UpdateMarks();
+    }
 
     void ToggleCurrentAndMoveDown()
     {
@@ -677,6 +764,7 @@ public partial class FilePanel : UserControl
             if (i.IsDirectory) visibleDirs++;
             else { visibleFiles++; visibleBytes += i.Size; }
         }
+        UpdateShares(); // the filter may have changed what's listed
     }
 
     void UpdateFreeSpace()
@@ -721,7 +809,12 @@ public partial class FilePanel : UserControl
             StatusMain.Text = total == 1 ? "1 item" : $"{total} items";
             StatusMain.FontWeight = FontWeights.Normal;
             StatusMain.SetResourceReference(TextElement.ForegroundProperty, "BilboText2");
-            StatusDetail.Text = $"{visibleDirs} folders · {visibleFiles} files · {Format.Size(visibleBytes)}";
+            StatusDetail.Text =
+                active.FlatView ? $"Flat view · {visibleFiles:N0} files below this folder · {Format.Size(visibleBytes)}"
+                                  + (active.LoadNote != null ? $" · {active.LoadNote}" : "") :
+                active.SpaceMap ? $"Space map · {Format.Size(spaceTotal)} in {visibleDirs} folders and {visibleFiles} files"
+                                  + (IsCalculatingSizes ? " · calculating…" : "") :
+                $"{visibleDirs} folders · {visibleFiles} files · {Format.Size(visibleBytes)}";
         }
     }
 
@@ -729,11 +822,15 @@ public partial class FilePanel : UserControl
 
     #region File system watcher
 
-    void Watch(string path)
+    /// <summary>Watches <paramref name="path"/> for changes; null stops watching.</summary>
+    void Watch(string? path)
     {
-        if (watcher != null && PathUtil.Same(watcher.Path, path)) return;
+        if (watcher != null && path != null && PathUtil.Same(watcher.Path, path)) return;
         watcher?.Dispose();
         watcher = null;
+        pendingChanges.Clear();
+        pendingFullReload = false;
+        if (path == null) return;
         try
         {
             var w = new FileSystemWatcher(path)
@@ -806,6 +903,7 @@ public partial class FilePanel : UserControl
         UpdateMarks();
         UpdateStatus();
         SelectionInfoChanged?.Invoke(this);
+        if (tab.SpaceMap) _ = CalcSizesAsync(UnknownSizeFolders());
     }
 
     #endregion
@@ -815,13 +913,28 @@ public partial class FilePanel : UserControl
     /// <summary>Loads a folder into a tab; slow loads (over 250 ms) show a progress bar and "Loading…".</summary>
     async Task<string?> LoadTabAsync(PanelTab tab, string path)
     {
+        // A newer load replaces a running flat scan; stop it instead of letting it finish unseen.
+        flatCts?.Cancel();
+        CancellationTokenSource? scan = null;
+        Progress<int>? progress = null;
+        if (tab.FlatView)
+        {
+            scan = flatCts = new CancellationTokenSource();
+            progress = new Progress<int>(n =>
+            {
+                if (flatCts != scan) return;
+                StatusMain.Text = $"Scanning… {n:N0} files";
+                StatusDetail.Text = "Esc stops and shows what was found";
+            });
+        }
         if (loadsRunning++ == 0) loadingTimer.Start();
         try
         {
-            return await tab.LoadAsync(path);
+            return await tab.LoadAsync(path, progress, scan?.Token ?? default);
         }
         finally
         {
+            if (scan != null && flatCts == scan) flatCts = null;
             if (--loadsRunning == 0)
             {
                 loadingTimer.Stop();
@@ -855,6 +968,8 @@ public partial class FilePanel : UserControl
     void Forward_Click(object sender, RoutedEventArgs e) => _ = GoForwardAsync();
     void Up_Click(object sender, RoutedEventArgs e) => _ = GoUpAsync();
     void NewTab_Click(object sender, RoutedEventArgs e) => _ = NewTabAsync();
+    void Flat_Click(object sender, RoutedEventArgs e) { Activated?.Invoke(this); _ = ToggleFlatViewAsync(); }
+    void Space_Click(object sender, RoutedEventArgs e) { Activated?.Invoke(this); ToggleSpaceMap(); FocusGrid(); }
 
     void History_Click(object sender, MouseButtonEventArgs e)
     {
@@ -913,6 +1028,14 @@ public partial class FilePanel : UserControl
             case Key.Enter when mods == ModifierKeys.None:
                 if (FocusedItem is { } item) OpenItem(item);
                 break;
+            case Key.Enter when mods == ModifierKeys.Shift && active.FlatView:
+                // Leave flat view and show the file in its own folder.
+                if (FocusedItem is { IsParent: false } file)
+                {
+                    active.FlatView = false;
+                    _ = NavigateAsync(file.Folder, file.Name);
+                }
+                break;
             case Key.Back when mods == ModifierKeys.None:
             case Key.Up when mods == ModifierKeys.Alt:
             case Key.PageUp when mods == ModifierKeys.Control:
@@ -939,6 +1062,9 @@ public partial class FilePanel : UserControl
             case Key.Apps:
             case Key.F10 when mods == ModifierKeys.Shift:
                 RequestContextMenu();
+                break;
+            case Key.Escape when IsScanningFlat:
+                StopFlatScan();
                 break;
             case Key.Escape when IsCalculatingSizes:
                 CancelSizeCalc();
@@ -983,10 +1109,13 @@ public partial class FilePanel : UserControl
         if (focused != null) FileGrid.ScrollIntoView(focused);
     }
 
-    /// <summary>Narrow panel: drop the Type column so names keep their room.</summary>
-    void FileGrid_SizeChanged(object sender, SizeChangedEventArgs e)
+    void FileGrid_SizeChanged(object sender, SizeChangedEventArgs e) => UpdateTypeColumn(e.NewSize.Width);
+
+    /// <summary>Narrow panel, flat view or space map: drop the Type column so names (and the extra column) keep their room.</summary>
+    void UpdateTypeColumn(double width)
     {
-        var visibility = e.NewSize.Width < 620 ? Visibility.Collapsed : Visibility.Visible;
+        bool busy = active != null && (active.FlatView || active.SpaceMap);
+        var visibility = width < 620 || busy ? Visibility.Collapsed : Visibility.Visible;
         if (TypeColumn.Visibility != visibility) TypeColumn.Visibility = visibility;
     }
 

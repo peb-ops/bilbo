@@ -23,6 +23,8 @@ public sealed class AppSettings
     public string ConflictMode { get; set; } = "Ask";
     public bool ConfirmDelete { get; set; } = true;
     public string Editor { get; set; } = "notepad.exe";
+    /// <summary>Instant search on all drives via the elevated indexer helper (asks for admin once per session).</summary>
+    public bool InstantSearch { get; set; }
     /// <summary>Old flat favorites list; migrated into <see cref="FavoriteTree"/> on first start.</summary>
     public List<string> Favorites { get; set; } = new();
     /// <summary>Favorites with folders for organizing them. Null until created.</summary>

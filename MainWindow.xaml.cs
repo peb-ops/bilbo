@@ -19,8 +19,16 @@ public partial class MainWindow : Window
 {
     readonly AppSettings settings = App.Settings;
     readonly DispatcherTimer previewTimer = new() { Interval = TimeSpan.FromMilliseconds(120) };
+    readonly DispatcherTimer searchTimer = new() { Interval = TimeSpan.FromMilliseconds(120) };
+    readonly Dictionary<FilePanel, PanelTab> syncTabs = new();
     FilePanel active;
     bool previewOn;
+    InstantSearch? search;
+    PanelSync? sync;
+    /// <summary>The panel sync is moving right now (its own PathChanged is not mapped back).</summary>
+    FilePanel? syncFollower;
+    /// <summary>Relative folder the other side has no match for, or null.</summary>
+    string? syncMiss;
 
     FilePanel Other => active == LeftPanel ? RightPanel : LeftPanel;
     IntPtr Hwnd => new WindowInteropHelper(this).Handle;
@@ -33,7 +41,7 @@ public partial class MainWindow : Window
         foreach (var panel in new[] { LeftPanel, RightPanel })
         {
             panel.Activated += SetActivePanel;
-            panel.PathChanged += p => { UpdateActions(); if (p == active) SchedulePreview(); };
+            panel.PathChanged += p => { UpdateActions(); if (p == active) SchedulePreview(); FollowSync(p); };
             panel.SelectionInfoChanged += p => { if (p == active) { UpdateActions(); SchedulePreview(); } };
             panel.ContextMenuRequested += OnContextMenuRequested;
             panel.FilesDropped += OnFilesDropped;
@@ -41,7 +49,7 @@ public partial class MainWindow : Window
         }
 
         Places.NavigateRequested += async path => { await active.NavigateAsync(path); active.FocusGrid(); };
-        Places.OpenInOtherRequested += async path => { await Other.NavigateAsync(path); };
+        Places.OpenInOtherRequested += async path => await WithoutSync(() => Other.NavigateAsync(path));
         Places.FavoritesChanged += () => SettingsStore.Save(settings);
         Places.SetTree(FavoriteTree.Initialize(settings));
 
@@ -51,6 +59,8 @@ public partial class MainWindow : Window
             previewTimer.Stop();
             if (previewOn) Preview.Show(active.FocusedItem);
         };
+
+        searchTimer.Tick += async (_, _) => { searchTimer.Stop(); await RunSearchAsync(); };
 
         ThemeService.Changed += UpdateToggleButtons;
         UpdateToggleButtons();
@@ -116,6 +126,7 @@ public partial class MainWindow : Window
         settings.ActivePanel = active == RightPanel ? 1 : 0;
         settings.Theme = ThemeService.Mode;
         SettingsStore.Save(settings);
+        search?.Dispose(); // the helper exits when its pipe closes
     }
 
     #endregion
@@ -157,6 +168,15 @@ public partial class MainWindow : Window
         PreviewButton.ToolTip = previewOn ? "Close preview (Ctrl+Q)" : "Preview pane (Ctrl+Q)";
         if (previewOn) PreviewButton.SetResourceReference(BackgroundProperty, "BilboSegmentOn");
         else PreviewButton.ClearValue(BackgroundProperty);
+
+        if (sync != null) SyncButton.SetResourceReference(BackgroundProperty, "BilboSegmentOn");
+        else SyncButton.ClearValue(BackgroundProperty);
+        SyncButton.SetResourceReference(ForegroundProperty, syncMiss != null ? "BilboWarn" : "BilboText");
+        SyncNote.Visibility = syncMiss != null ? Visibility.Visible : Visibility.Collapsed;
+        SyncButton.ToolTip =
+            sync == null ? "Synchronize panels (Ctrl+Y): both follow each other into matching subfolders" :
+            syncMiss != null ? $"Synchronized, but the other panel has no folder matching \"{syncMiss}\".\nIt follows again once both sides line up. Ctrl+Y turns sync off." :
+            $"Panels are synchronized (Ctrl+Y turns it off)\n{sync.LeftBase}  ⇄  {sync.RightBase}";
     }
 
     /// <summary>Quick view replaces the inactive panel; it follows the active panel's cursor.</summary>
@@ -203,6 +223,8 @@ public partial class MainWindow : Window
         HiddenMenuItem.IsChecked = settings.ShowHidden;
         SidebarMenuItem.IsChecked = settings.ShowPlaces;
         CompactMenuItem.IsChecked = settings.CompactRows;
+        FlatMenuItem.IsChecked = active.ActiveTab.FlatView;
+        SpaceMenuItem.IsChecked = active.ActiveTab.SpaceMap;
         ThemeSystemItem.IsChecked = ThemeService.Mode == "System";
         ThemeLightItem.IsChecked = ThemeService.Mode == "Light";
         ThemeDarkItem.IsChecked = ThemeService.Mode == "Dark";
@@ -248,6 +270,9 @@ public partial class MainWindow : Window
             (Key.D, Ctrl) => "favadd",
             (Key.H, Ctrl) => "hidden",
             (Key.B, Ctrl) => "sidebar",
+            (Key.B, Ctrl | Shift) => "flat",
+            (Key.S, Ctrl | Shift) => "space",
+            (Key.Y, Ctrl) => "sync",
             (Key.K, Ctrl) => "search",
             (Key.R, Ctrl) => "refresh",
             (Key.F, Ctrl) => "filter",
@@ -305,8 +330,11 @@ public partial class MainWindow : Window
                 case "find": Find(null); return;
                 case "search": SearchBox.Focus(); SearchBox.SelectAll(); return;
                 case "calcall": await active.CalcAllSizesAsync(); break;
-                case "swap": await SwapAsync(); break;
-                case "samedir": await Other.NavigateAsync(active.CurrentPath); break;
+                case "swap": await WithoutSync(SwapAsync); break;
+                case "samedir": await WithoutSync(() => Other.NavigateAsync(active.CurrentPath)); break;
+                case "flat": await active.ToggleFlatViewAsync(); break;
+                case "space": active.ToggleSpaceMap(); break;
+                case "sync": ToggleSync(); break;
                 case "terminal": OpenTerminal(active.CurrentPath); return;
                 case "editor": SetEditor(); break;
                 case "hidden": await ToggleHiddenAsync(); break;
@@ -369,6 +397,7 @@ public partial class MainWindow : Window
         menu.Items.Add(Toggle("Show sidebar", settings.ShowPlaces, () => { settings.ShowPlaces = !settings.ShowPlaces; ApplySidebar(); }, "Ctrl+B"));
         menu.Items.Add(Toggle("Show hidden files", settings.ShowHidden, () => RunCommand("hidden"), "Ctrl+H"));
         menu.Items.Add(Toggle("Ask before moving to Recycle Bin", settings.ConfirmDelete, () => settings.ConfirmDelete = !settings.ConfirmDelete));
+        menu.Items.Add(Toggle("Instant search on all drives (asks for admin once per session)", settings.InstantSearch, () => _ = SetInstantSearchAsync(!settings.InstantSearch)));
         menu.Items.Add(new Separator());
 
         var editor = new MenuItem { Header = "Set editor…" };
@@ -597,12 +626,24 @@ public partial class MainWindow : Window
 
     #region Search + other commands
 
-    async void SearchBox_KeyDown(object sender, KeyEventArgs e)
+    /// <summary>One instant-search result row.</summary>
+    sealed record SearchRow(string Name, string Folder, string FullPath, bool IsDirectory, System.Windows.Media.ImageSource? Icon);
+
+    async void SearchBox_PreviewKeyDown(object sender, KeyEventArgs e)
     {
+        int count = SearchResults.Items.Count;
+        if (e.Key is Key.Down or Key.Up && SearchPopup.IsOpen && count > 0)
+        {
+            int i = SearchResults.SelectedIndex + (e.Key == Key.Down ? 1 : -1);
+            SearchResults.SelectedIndex = Math.Clamp(i, 0, count - 1);
+            SearchResults.ScrollIntoView(SearchResults.SelectedItem);
+            e.Handled = true;
+            return;
+        }
         if (e.Key == Key.Escape)
         {
-            SearchBox.Clear();
-            active.FocusGrid();
+            if (SearchPopup.IsOpen) SearchPopup.IsOpen = false;
+            else { SearchBox.Clear(); active.FocusGrid(); }
             e.Handled = true;
             return;
         }
@@ -610,6 +651,13 @@ public partial class MainWindow : Window
         e.Handled = true;
         var text = SearchBox.Text.Trim();
         if (text.Length == 0) return;
+
+        // A highlighted instant result: go there (Ctrl+Enter opens it instead).
+        if (Keyboard.Modifiers != ModifierKeys.Shift && SearchPopup.IsOpen && SearchResults.SelectedItem is SearchRow row)
+        {
+            OpenSearchRow(row, open: Keyboard.Modifiers == ModifierKeys.Control);
+            return;
+        }
 
         try
         {
@@ -625,9 +673,127 @@ public partial class MainWindow : Window
         }
         catch { /* not a path */ }
 
-        // Otherwise: search by name below the active folder.
+        // Otherwise (or Shift+Enter): search by name below the active folder.
+        SearchPopup.IsOpen = false;
         SearchBox.Clear();
         Find(text.Contains('*') || text.Contains('?') ? text : $"*{text}*");
+    }
+
+    void SearchBox_TextChanged(object sender, TextChangedEventArgs e)
+    {
+        searchTimer.Stop();
+        var text = SearchBox.Text.Trim();
+        if (text.Length == 0 || LooksLikePath(text))
+        {
+            SearchPopup.IsOpen = false;
+            return;
+        }
+        if (search?.Current == InstantSearch.State.Running)
+        {
+            searchTimer.Start();
+            return;
+        }
+        if (settings.InstantSearch && search?.Current is null or InstantSearch.State.Off) _ = StartSearchAsync();
+        else ShowSearchHint();
+    }
+
+    static bool LooksLikePath(string text) =>
+        text.Contains(':') || text.StartsWith('\\') || text.StartsWith('%') || text.StartsWith('"') || text.StartsWith(@".\") || text.StartsWith("..");
+
+    /// <summary>Popup without results: what instant search is doing, or how to turn it on.</summary>
+    void ShowSearchHint()
+    {
+        if (!SearchBox.IsKeyboardFocused) return;
+        SearchResults.ItemsSource = null;
+        var state = search?.Current ?? InstantSearch.State.Off;
+        EnableSearchButton.Visibility = state is InstantSearch.State.Off or InstantSearch.State.Failed ? Visibility.Visible : Visibility.Collapsed;
+        EnableSearchButton.Content = state == InstantSearch.State.Failed ? "Try again" : "Enable instant search";
+        SearchStatus.Text = state switch
+        {
+            InstantSearch.State.Starting => "Waiting for admin permission… (Shift+Enter searches below the active folder instead)",
+            InstantSearch.State.Failed => $"{search!.StatusText}. Enter searches below the active folder.",
+            _ => "Enter searches below the active folder. Instant search finds names on all drives as you type: " +
+                 "a helper reads the NTFS file index, which needs admin permission once per session.",
+        };
+        SearchPopup.IsOpen = true;
+    }
+
+    async Task SetInstantSearchAsync(bool on)
+    {
+        settings.InstantSearch = on;
+        SettingsStore.Save(settings);
+        if (on) await StartSearchAsync();
+        else search?.Dispose();
+    }
+
+    async Task StartSearchAsync()
+    {
+        if (search == null)
+        {
+            search = new InstantSearch();
+            search.Changed += OnSearchChanged;
+        }
+        ShowSearchHint();
+        if (await search.StartAsync() && SearchBox.Text.Trim().Length > 0) searchTimer.Start();
+        else ShowSearchHint();
+    }
+
+    void OnSearchChanged()
+    {
+        if (!SearchPopup.IsOpen) return;
+        if (search?.Current == InstantSearch.State.Running) { searchTimer.Stop(); searchTimer.Start(); }
+        else ShowSearchHint();
+    }
+
+    async void EnableSearch_Click(object sender, RoutedEventArgs e)
+    {
+        SearchBox.Focus();
+        await SetInstantSearchAsync(true);
+    }
+
+    async Task RunSearchAsync()
+    {
+        var text = SearchBox.Text.Trim();
+        if (search == null || text.Length == 0 || LooksLikePath(text)) return;
+        var result = await search.QueryAsync(text, settings.ShowHidden, 200);
+        if (result == null || SearchBox.Text.Trim() != text) return; // superseded by newer typing
+        var rows = await Task.Run(() => result.Hits.Select(h => new SearchRow(
+            Path.GetFileName(h.Path), Path.GetDirectoryName(h.Path) ?? "", h.Path, h.IsDirectory,
+            ShellIcons.Get(h.Path, h.IsDirectory, h.Attributes))).ToList());
+        if (SearchBox.Text.Trim() != text || !SearchBox.IsKeyboardFocused) return;
+
+        SearchResults.ItemsSource = rows;
+        if (rows.Count > 0) SearchResults.SelectedIndex = 0;
+        EnableSearchButton.Visibility = Visibility.Collapsed;
+        var shown = result.Total > rows.Count ? $" (showing {rows.Count})" : "";
+        var progress = search.Ready ? "" : $" · still indexing, {search.Items:N0} items so far";
+        SearchStatus.Text = $"{result.Total:N0} matches{shown} · {result.Milliseconds} ms{progress} · Enter go to · Ctrl+Enter open · Shift+Enter search this folder";
+        SearchPopup.IsOpen = true;
+    }
+
+    void SearchResults_MouseUp(object sender, MouseButtonEventArgs e)
+    {
+        if ((e.OriginalSource as FrameworkElement)?.DataContext is SearchRow row)
+            OpenSearchRow(row, open: Keyboard.Modifiers == ModifierKeys.Control);
+    }
+
+    async void OpenSearchRow(SearchRow row, bool open)
+    {
+        SearchPopup.IsOpen = false;
+        SearchBox.Clear();
+        try
+        {
+            if (open) { ShellOps.Open(row.FullPath); return; }
+            if (!row.IsDirectory && !File.Exists(row.FullPath) || row.IsDirectory && !Directory.Exists(row.FullPath))
+            {
+                ShowError($"It no longer exists:\n{row.FullPath}");
+                return;
+            }
+            if (row.IsDirectory) await active.NavigateAsync(row.FullPath);
+            else await active.NavigateAsync(row.Folder, row.Name);
+            active.FocusGrid();
+        }
+        catch (Exception ex) { ShowError(ex.Message); }
     }
 
     void Find(string? pattern)
@@ -642,6 +808,75 @@ public partial class MainWindow : Window
         if (dir == null) _ = active.NavigateAsync(path);
         else _ = active.NavigateAsync(dir, Path.GetFileName(path));
     }
+
+    #endregion
+
+    #region Synchronized browsing
+
+    void ToggleSync()
+    {
+        if (sync != null) sync = null;
+        else PairPanels();
+        syncMiss = null;
+        UpdateToggleButtons();
+    }
+
+    /// <summary>Pairs the folders the two panels show right now.</summary>
+    void PairPanels()
+    {
+        sync = new PanelSync(LeftPanel.CurrentPath, RightPanel.CurrentPath);
+        syncTabs[LeftPanel] = LeftPanel.ActiveTab;
+        syncTabs[RightPanel] = RightPanel.ActiveTab;
+        syncMiss = null;
+    }
+
+    /// <summary>Commands that set both panels on purpose (swap, same folder, open in other): re-pair afterwards.</summary>
+    async Task WithoutSync(Func<Task> action)
+    {
+        var was = sync;
+        sync = null;
+        try { await action(); }
+        finally
+        {
+            if (was != null) PairPanels();
+            UpdateToggleButtons();
+        }
+    }
+
+    /// <summary>One panel moved: move the other the same way, or flag that it has no matching folder.</summary>
+    async void FollowSync(FilePanel moved)
+    {
+        if (sync == null || moved == syncFollower) return;
+        if (syncTabs.TryGetValue(moved, out var tab) && tab != moved.ActiveTab)
+        {
+            // Switching tabs pairs the newly shown folders instead of dragging the other panel along.
+            PairPanels();
+            UpdateToggleButtons();
+            return;
+        }
+        var other = moved == LeftPanel ? RightPanel : LeftPanel;
+        var target = sync.Target(moved == LeftPanel, moved.CurrentPath);
+        if (target == null || !Directory.Exists(target))
+        {
+            var from = moved == LeftPanel ? sync.LeftBase : sync.RightBase;
+            string relative;
+            try { relative = Path.GetRelativePath(from, moved.CurrentPath); } catch { relative = moved.CurrentPath; }
+            syncMiss = relative;
+            UpdateToggleButtons();
+            return;
+        }
+        syncMiss = null;
+        UpdateToggleButtons();
+        if (PathUtil.Same(target, other.CurrentPath)) return;
+        syncFollower = other;
+        try { await other.NavigateAsync(target); }
+        catch (Exception ex) { ShowError(ex.Message); }
+        finally { if (syncFollower == other) syncFollower = null; }
+    }
+
+    #endregion
+
+    #region Panels
 
     async Task SwapAsync()
     {
@@ -777,7 +1012,8 @@ public partial class MainWindow : Window
           Ctrl+L                   Type a path (or click empty space in the path bar)
           Alt+F1 / Alt+F2          Drive list (left / right)
           Ctrl+F                   Filter this folder
-          Ctrl+K                   Search files, or jump to a typed path
+          Ctrl+K                   Search: instant results from all drives (Up/Down, Enter go to,
+                                   Ctrl+Enter open, Shift+Enter search below this folder), or a path
           Type letters             Jump to matching name
 
         Files
@@ -806,6 +1042,9 @@ public partial class MainWindow : Window
           Ctrl+H                   Show hidden files
           Ctrl+R                   Refresh
           Ctrl+U                   Swap panels    Ctrl+E  Same folder in other panel
+          Ctrl+Y                   Synchronize panels (both follow into matching subfolders)
+          Ctrl+Shift+B             Flat view: all files below this folder (Shift+Enter: go to file)
+          Ctrl+Shift+S             Space map: biggest first, with share bars
           Alt+F7                   Find files
           F9                       Terminal here
         """, "Keyboard shortcuts");

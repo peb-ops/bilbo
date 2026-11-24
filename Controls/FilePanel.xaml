@@ -238,6 +238,11 @@
                                 ToolTip="Back (Alt+Left) · right-click for recent folders" />
                         <Button Style="{StaticResource BilboIcon}" Content="&#xE72A;" Click="Forward_Click" ToolTip="Forward (Alt+Right)" />
                         <Button Style="{StaticResource BilboIcon}" Content="&#xE74A;" Click="Up_Click" ToolTip="Up one folder (Backspace)" />
+                        <Border Width="1" Height="20" Margin="4,0" Background="{DynamicResource BilboStroke}" />
+                        <Button x:Name="FlatButton" Style="{StaticResource BilboIcon}" Content="&#xE8FD;" Click="Flat_Click"
+                                ToolTip="Flat view: all files in all subfolders (Ctrl+Shift+B)" />
+                        <Button x:Name="SpaceButton" Style="{StaticResource BilboIcon}" Content="&#xEB05;" Click="Space_Click"
+                                ToolTip="Space map: what uses the space here, biggest first (Ctrl+Shift+S)" />
                     </StackPanel>
 
                     <Border x:Name="CrumbHost" Grid.Column="1" Margin="6,0,8,0" Height="34" CornerRadius="6"
@@ -324,6 +329,32 @@
                       Drop="FileGrid_Drop">
                 <DataGrid.Columns>
                     <DataGridTemplateColumn Header="Name" SortMemberPath="Name" Width="*" MinWidth="140" CellTemplate="{StaticResource NameCell}" />
+                    <!-- Space map only: share of the folder's total -->
+                    <DataGridTemplateColumn x:Name="ShareColumn" Header="Share" SortMemberPath="Size" Width="130" Visibility="Collapsed">
+                        <DataGridTemplateColumn.CellTemplate>
+                            <DataTemplate>
+                                <DockPanel>
+                                    <TextBlock DockPanel.Dock="Right" Width="44" Margin="8,0,0,0" Text="{Binding ShareText}" Style="{StaticResource SizeText}" />
+                                    <Grid Height="8" VerticalAlignment="Center">
+                                        <Border CornerRadius="4" Background="{DynamicResource BilboTrack}" />
+                                        <Border CornerRadius="4" Background="{DynamicResource BilboAccent}" RenderTransformOrigin="0,0.5">
+                                            <Border.RenderTransform>
+                                                <ScaleTransform ScaleX="{Binding Share}" />
+                                            </Border.RenderTransform>
+                                        </Border>
+                                    </Grid>
+                                </DockPanel>
+                            </DataTemplate>
+                        </DataGridTemplateColumn.CellTemplate>
+                    </DataGridTemplateColumn>
+                    <!-- Flat view only: where below the listed folder the file lives -->
+                    <DataGridTemplateColumn x:Name="FolderColumn" Header="Folder" SortMemberPath="RelativeFolder" Width="200" Visibility="Collapsed">
+                        <DataGridTemplateColumn.CellTemplate>
+                            <DataTemplate>
+                                <TextBlock Text="{Binding RelativeFolder}" ToolTip="{Binding Folder}" Style="{StaticResource MetaText}" />
+                            </DataTemplate>
+                        </DataGridTemplateColumn.CellTemplate>
+                    </DataGridTemplateColumn>
                     <DataGridTemplateColumn x:Name="TypeColumn" Header="Type" SortMemberPath="TypeName" Width="120">
                         <DataGridTemplateColumn.CellTemplate>
                             <DataTemplate>

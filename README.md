@@ -22,7 +22,11 @@ dotnet test tests\Bilbo.Tests    # xUnit: file ops on temp folders, batch rename
 - Cursor vs. selection are distinct: cursor = outlined row, selected = check mark + tint; status line leads with the selection ("2 selected · 86.9 MB")
 - Action bar says what and where: "Copy 2 items to Downloads (F5)"
 - Copy/move dialog lists the items, validates the destination (free space, new folder, rename) and offers Ask / Replace / Skip / Keep both
-- Search box (Ctrl+K): a path jumps there, anything else searches below the active folder
+- Search box (Ctrl+K): a path jumps there. Anything else shows **instant results from all local NTFS drives** as you type (Up/Down, Enter go to, Ctrl+Enter open, Shift+Enter searches below the active folder instead). Terms are AND-ed; `*`/`?` are wildcards. Turn it on from the search popup or Settings
+- Instant search runs a small **elevated helper** (`Bilbo.exe --indexer`, one UAC prompt per session) that reads the NTFS file table (MFT) and follows the change journal. Bilbo itself stays unelevated (drag & drop and shell menus keep working); they talk over a current-user-only pipe and each checks the other's process id. The helper only reads and exits when Bilbo closes. Like Everything, it lists names from all folders on the drive
+- **Flat view** (Ctrl+Shift+B): all files below the current folder in one list with a Folder column; sort/filter/copy/delete work as usual. Snapshot (F5/Ctrl+R rescans), up to 200,000 files, Esc stops a long scan and keeps what was found, Shift+Enter jumps to a file's own folder. Leaving the folder ends it
+- **Space map** (Ctrl+Shift+S): folder sizes are calculated automatically, then folders and files are sorted biggest first with a share bar and percentage; Enter drills down (the map stays on for the tab), Backspace goes up
+- **Synchronized panels** (Ctrl+Y or the sync button): both panels follow each other into and out of matching subfolders. If the other side has no matching folder it stays put and the button shows "No match" until both line up again. Switching tabs, swap and "same folder" re-pair the panels
 - Light / dark / follow-Windows theme with the Windows accent color; compact rows option
 - Preview pane (Ctrl+Q): replaces the inactive panel and follows the cursor — images, text (first 64 KB), folder contents, details
 - Compare folders (Shift+F2): selects files missing on the other side or newer there; F5 then copies exactly those
@@ -59,14 +63,17 @@ dotnet test tests\Bilbo.Tests    # xUnit: file ops on temp folders, batch rename
 | Ctrl+Shift+C | Copy full path | F1 | Shortcut list |
 | Ctrl+K | Search / go to path | Ctrl+B | Sidebar |
 | Ctrl+Q | Preview pane | Shift+F2 | Compare folders |
-| Ctrl+M | Batch rename | | |
+| Ctrl+M | Batch rename | Ctrl+Y | Synchronize panels |
+| Ctrl+Shift+B | Flat view | Ctrl+Shift+S | Space map |
 
 ## Layout
 
 ```
-Models/    FileItem, PanelTab (listing/sort/filter/history, incremental updates), FileComparer, NameFilter, FolderCompare, FavoriteNode, AppSettings
+Models/    FileItem, PanelTab (listing/sort/filter/history, incremental updates, flat view, space map), FileComparer,
+           NameFilter, FolderCompare, PanelSync, FavoriteNode, AppSettings
 Services/  ShellOps (IFileOperation, conflicts, clipboard), ShellContextMenu (IContextMenu), ShellIcons (icons + type names),
-           BatchRename, ThemeService (palette + accent, BilboXxx brushes), SettingsStore, Util
+           BatchRename, ThemeService (palette + accent, BilboXxx brushes), SettingsStore, Util,
+           FileIndex (instant-search index), NtfsVolume (MFT + USN journal), IndexerHost (elevated helper), InstantSearch (client)
 Controls/  FilePanel (tabs, breadcrumb, filter, grid, status, drag/drop, watcher), PlacesRail (sidebar), PreviewPane
 Dialogs/   TransferDialog (F5/F6), BatchRenameDialog, InputDialog, ViewerWindow, FindFilesWindow
 Assets/    Bilbo.ico (generated)      tools/  make-icon.ps1      tests/  Bilbo.Tests (xUnit)

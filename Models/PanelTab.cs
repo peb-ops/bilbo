@@ -64,6 +64,46 @@ public sealed class PanelTab : INotifyPropertyChanged
     public string SortMember { get; private set; } = "Name";
     public ListSortDirection SortDirection { get; private set; } = ListSortDirection.Ascending;
     public bool ShowHidden { get; set; }
+
+    /// <summary>Most files a flat view lists.</summary>
+    public const int MaxFlatItems = 200_000;
+
+    bool flatView, spaceMap;
+    (string Member, ListSortDirection Direction) sortBeforeSpaceMap = ("Name", ListSortDirection.Ascending);
+
+    /// <summary>Flat view: every file below the folder in one list (a snapshot; not watched).</summary>
+    public bool FlatView
+    {
+        get => flatView;
+        set { if (flatView != value) { flatView = value; OnChanged(); } }
+    }
+
+    /// <summary>Space map: biggest first (folders and files mixed), with each item's share of the total.</summary>
+    public bool SpaceMap
+    {
+        get => spaceMap;
+        set
+        {
+            if (spaceMap == value) return;
+            spaceMap = value;
+            if (value)
+            {
+                sortBeforeSpaceMap = (SortMember, SortDirection);
+                SetSort("Size", ListSortDirection.Descending);
+            }
+            else
+            {
+                SetSort(sortBeforeSpaceMap.Member, sortBeforeSpaceMap.Direction);
+            }
+            OnChanged();
+        }
+    }
+
+    /// <summary>The sort outside the space map (what gets saved and copied to new tabs).</summary>
+    public (string Member, ListSortDirection Direction) NormalSort => spaceMap ? sortBeforeSpaceMap : (SortMember, SortDirection);
+
+    /// <summary>Flat view only: why the list is incomplete (cap reached, stopped), else null.</summary>
+    public string? LoadNote { get; private set; }
     public string? LastFocusedName { get; set; }
 
     /// <summary>Quick filter. Plain text matches substrings; wildcards (* ?) match names; ';' separates patterns.</summary>
@@ -84,18 +124,24 @@ public sealed class PanelTab : INotifyPropertyChanged
     {
         SortMember = member;
         SortDirection = direction;
-        View.CustomSort = new FileComparer(member, direction);
+        View.CustomSort = new FileComparer(member, direction, foldersFirst: !spaceMap);
     }
 
-    /// <summary>Loads a folder. Returns null on success, an error message, or <see cref="Superseded"/>.</summary>
-    public async Task<string?> LoadAsync(string dir)
+    /// <summary>
+    /// Loads a folder (or, in flat view, all files below it). Returns null on success, an error message,
+    /// or <see cref="Superseded"/>. A flat scan reports its running file count and stops early, keeping what it
+    /// found, when <paramref name="stopFlat"/> is cancelled.
+    /// </summary>
+    public async Task<string?> LoadAsync(string dir, IProgress<int>? flatProgress = null, CancellationToken stopFlat = default)
     {
         int version = ++loadVersion;
-        bool hidden = ShowHidden;
+        bool hidden = ShowHidden, flat = flatView;
         List<FileItem> list;
+        string? note = null;
         try
         {
-            list = await Task.Run(() => Enumerate(dir, hidden));
+            if (flat) (list, note) = await Task.Run(() => EnumerateFlat(dir, hidden, flatProgress, stopFlat));
+            else list = await Task.Run(() => Enumerate(dir, hidden));
         }
         catch (Exception ex)
         {
@@ -106,6 +152,7 @@ public sealed class PanelTab : INotifyPropertyChanged
         // A fresh collection + view is far faster than mutating a sorted view item by item.
         Items = new ObservableCollection<FileItem>(list);
         View = CreateView(Items);
+        LoadNote = note;
         FolderPath = dir;
         OnChanged(nameof(View));
         return null;
@@ -120,7 +167,7 @@ public sealed class PanelTab : INotifyPropertyChanged
 
     ListCollectionView CreateView(ObservableCollection<FileItem> items) => new(items)
     {
-        CustomSort = new FileComparer(SortMember, SortDirection),
+        CustomSort = new FileComparer(SortMember, SortDirection, foldersFirst: !spaceMap),
         Filter = Matches,
     };
 
@@ -212,6 +259,43 @@ public sealed class PanelTab : INotifyPropertyChanged
         foreach (var fsi in di.EnumerateFileSystemInfos("*", options))
             list.Add(FileItem.From(fsi));
         return list;
+    }
+
+    /// <summary>All files below <paramref name="dir"/> (no folder rows), each tagged with its relative folder.</summary>
+    internal static (List<FileItem> Items, string? Note) EnumerateFlat(string dir, bool showHidden, IProgress<int>? progress, CancellationToken stop)
+    {
+        var di = new DirectoryInfo(dir);
+        if (!di.Exists) throw new DirectoryNotFoundException($"Folder not found:\n{dir}");
+
+        var list = new List<FileItem>();
+        if (di.Parent != null) list.Add(FileItem.CreateParent(di.Parent.FullName));
+        var options = new EnumerationOptions
+        {
+            RecurseSubdirectories = true,
+            IgnoreInaccessible = true, // one unreadable subfolder shouldn't fail the whole view
+            // Skipped (hidden) folders are not descended into either.
+            AttributesToSkip = showHidden ? 0 : FileAttributes.Hidden | FileAttributes.System,
+            ReturnSpecialDirectories = false,
+        };
+        int files = 0;
+        long nextReport = Environment.TickCount64 + 150;
+        string? note = null;
+        foreach (var fi in di.EnumerateFiles("*", options))
+        {
+            if (stop.IsCancellationRequested) { note = $"Stopped after {files:N0} files"; break; }
+            if (files == MaxFlatItems) { note = $"Showing the first {MaxFlatItems:N0} files"; break; }
+            var item = FileItem.From(fi);
+            var relative = Path.GetRelativePath(di.FullName, fi.DirectoryName ?? di.FullName);
+            item.RelativeFolder = relative == "." ? "" : relative;
+            list.Add(item);
+            files++;
+            if (Environment.TickCount64 >= nextReport)
+            {
+                progress?.Report(files);
+                nextReport = Environment.TickCount64 + 150;
+            }
+        }
+        return (list, note);
     }
 
     public event PropertyChangedEventHandler? PropertyChanged;

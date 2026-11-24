@@ -2,6 +2,7 @@
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:c="clr-namespace:Bilbo.Controls"
+        xmlns:fx="clr-namespace:System.Windows.Media.Effects;assembly=PresentationCore"
         Title="Bilbo" Width="1360" Height="860" MinWidth="1000" MinHeight="520"
         Background="{DynamicResource BilboBg}" Foreground="{DynamicResource BilboText}"
         FontFamily="Segoe UI Variable Text, Segoe UI"
@@ -46,6 +47,8 @@
                                   ToolTip="Selects files that are missing or newer than in the other panel; press F5 to copy them" />
                         <Separator />
                         <MenuItem Header="S_wap panels" InputGestureText="Ctrl+U" Tag="swap" Click="Cmd_Click" />
+                        <MenuItem Header="S_ynchronize panels on/off" InputGestureText="Ctrl+Y" Tag="sync" Click="Cmd_Click"
+                                  ToolTip="Both panels follow each other into (and out of) matching subfolders" />
                         <MenuItem Header="Same folder in _other panel" InputGestureText="Ctrl+E" Tag="samedir" Click="Cmd_Click" />
                         <Separator />
                         <MenuItem Header="Open _terminal here" InputGestureText="F9" Tag="terminal" Click="Cmd_Click" />
@@ -56,6 +59,10 @@
                         <MenuItem x:Name="HiddenMenuItem" Header="Show _hidden files" InputGestureText="Ctrl+H" IsCheckable="True" Tag="hidden" Click="Cmd_Click" />
                         <MenuItem x:Name="SidebarMenuItem" Header="Show _sidebar" InputGestureText="Ctrl+B" IsCheckable="True" Tag="sidebar" Click="Cmd_Click" />
                         <MenuItem x:Name="CompactMenuItem" Header="_Compact rows" IsCheckable="True" Tag="density" Click="Cmd_Click" />
+                        <Separator />
+                        <MenuItem x:Name="FlatMenuItem" Header="F_lat view (all files below)" InputGestureText="Ctrl+Shift+B" IsCheckable="True" Tag="flat" Click="Cmd_Click" />
+                        <MenuItem x:Name="SpaceMenuItem" Header="_Space map" InputGestureText="Ctrl+Shift+S" IsCheckable="True" Tag="space" Click="Cmd_Click" />
+                        <Separator />
                         <MenuItem Header="_Theme">
                             <MenuItem x:Name="ThemeSystemItem" Header="Follow _Windows" IsCheckable="True" Tag="theme:System" Click="Cmd_Click" />
                             <MenuItem x:Name="ThemeLightItem" Header="_Light" IsCheckable="True" Tag="theme:Light" Click="Cmd_Click" />
@@ -81,7 +88,7 @@
                     </MenuItem>
                 </Menu>
 
-                <Border Grid.Column="2" Width="380" Height="34" Margin="12,0" CornerRadius="6" Padding="10,0,6,0"
+                <Border x:Name="SearchField" Grid.Column="2" Width="380" Height="34" Margin="12,0" CornerRadius="6" Padding="10,0,6,0"
                         Background="{DynamicResource BilboField}" BorderBrush="{DynamicResource BilboStroke}" BorderThickness="1">
                     <DockPanel>
                         <TextBlock DockPanel.Dock="Left" Style="{StaticResource Glyph}" Text="&#xE721;" Margin="0,0,8,0"
@@ -90,15 +97,54 @@
                             <TextBlock Style="{StaticResource KbdText}" Text="Ctrl K" />
                         </Border>
                         <Grid>
-                            <TextBox x:Name="SearchBox" Style="{StaticResource BareTextBox}" FontSize="13" KeyDown="SearchBox_KeyDown"
-                                     ToolTip="Enter a name to search below the active folder, or a path to go there" />
+                            <TextBox x:Name="SearchBox" Style="{StaticResource BareTextBox}" FontSize="13"
+                                     PreviewKeyDown="SearchBox_PreviewKeyDown" TextChanged="SearchBox_TextChanged"
+                                     ToolTip="Type a name: instant results from all drives (Enter opens, Shift+Enter searches below the active folder). Or type a path to go there." />
                             <TextBlock Style="{StaticResource HintText}" Tag="{Binding Text, ElementName=SearchBox}"
                                        Text="Search files, or type a path" FontSize="13" />
                         </Grid>
                     </DockPanel>
                 </Border>
 
+                <!-- Instant search results -->
+                <Popup x:Name="SearchPopup" PlacementTarget="{Binding ElementName=SearchField}" Placement="Bottom" VerticalOffset="4"
+                       StaysOpen="False" AllowsTransparency="True" Width="580">
+                    <Border Margin="0,0,12,12" Padding="6" CornerRadius="8" BorderThickness="1"
+                            Background="{DynamicResource BilboRaised}" BorderBrush="{DynamicResource BilboStroke}">
+                        <Border.Effect>
+                            <fx:DropShadowEffect BlurRadius="14" ShadowDepth="2" Opacity="0.25" />
+                        </Border.Effect>
+                        <DockPanel>
+                            <DockPanel DockPanel.Dock="Bottom" Margin="6,6,4,2">
+                                <Button x:Name="EnableSearchButton" DockPanel.Dock="Right" Style="{StaticResource BilboFlat}" Padding="10,4" Margin="8,0,0,0"
+                                        Content="Enable instant search" Click="EnableSearch_Click" Visibility="Collapsed" VerticalAlignment="Center"
+                                        ToolTip="Starts a small helper that reads the NTFS file index; Windows asks for admin permission once per session" />
+                                <TextBlock x:Name="SearchStatus" FontSize="12" TextWrapping="Wrap" VerticalAlignment="Center"
+                                           Foreground="{DynamicResource BilboMuted}" />
+                            </DockPanel>
+                            <ListBox x:Name="SearchResults" MaxHeight="440" BorderThickness="0" Background="Transparent" Focusable="False"
+                                     ScrollViewer.HorizontalScrollBarVisibility="Disabled" PreviewMouseLeftButtonUp="SearchResults_MouseUp">
+                                <ListBox.ItemTemplate>
+                                    <DataTemplate>
+                                        <DockPanel Margin="2,3">
+                                            <Image Source="{Binding Icon}" Width="16" Height="16" Margin="0,2,10,0" DockPanel.Dock="Left" VerticalAlignment="Top" />
+                                            <StackPanel>
+                                                <TextBlock Text="{Binding Name}" FontSize="13" TextTrimming="CharacterEllipsis" Foreground="{DynamicResource BilboText}" />
+                                                <TextBlock Text="{Binding Folder}" FontSize="11.5" TextTrimming="CharacterEllipsis" Foreground="{DynamicResource BilboMuted}" />
+                                            </StackPanel>
+                                        </DockPanel>
+                                    </DataTemplate>
+                                </ListBox.ItemTemplate>
+                            </ListBox>
+                        </DockPanel>
+                    </Border>
+                </Popup>
+
                 <StackPanel Grid.Column="3" Orientation="Horizontal">
+                    <TextBlock x:Name="SyncNote" Text="No match" Visibility="Collapsed" FontSize="12" VerticalAlignment="Center" Margin="0,0,4,0"
+                               Foreground="{DynamicResource BilboWarn}" />
+                    <Button x:Name="SyncButton" Style="{StaticResource BilboIcon}" Width="36" Height="36" Content="&#xE895;"
+                            Tag="sync" Click="Cmd_Click" ToolTip="Synchronize panels (Ctrl+Y)" />
                     <Button x:Name="PreviewButton" Style="{StaticResource BilboIcon}" Width="36" Height="36" Content="&#xE8A1;"
                             Tag="preview" Click="Cmd_Click" ToolTip="Preview pane (Ctrl+Q)" />
                     <Button x:Name="HiddenButton" Style="{StaticResource BilboIcon}" Width="36" Height="36" Content="&#xE890;"

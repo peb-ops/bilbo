@@ -509,22 +509,7 @@ public partial class MainWindow : Window
             MessageBox.Show(this, "Both panels show the same folder.", "Compare folders", MessageBoxButton.OK, MessageBoxImage.Information);
             return;
         }
-        var left = LeftPanel.VisibleItems.ToDictionary(i => i.Name, StringComparer.OrdinalIgnoreCase);
-        var right = RightPanel.VisibleItems.ToDictionary(i => i.Name, StringComparer.OrdinalIgnoreCase);
-        var markLeft = new List<string>();
-        var markRight = new List<string>();
-
-        foreach (var (name, l) in left)
-        {
-            if (!right.TryGetValue(name, out var r)) { markLeft.Add(name); continue; }
-            if (l.IsDirectory || r.IsDirectory) continue;
-            double diff = (l.Modified - r.Modified).TotalSeconds; // 2 s tolerance for FAT timestamps
-            if (diff > 2) markLeft.Add(name);
-            else if (diff < -2) markRight.Add(name);
-            else if (l.Size != r.Size) { markLeft.Add(name); markRight.Add(name); }
-        }
-        markRight.AddRange(right.Keys.Where(n => !left.ContainsKey(n)));
-
+        var (markLeft, markRight) = FolderCompare.Compare(LeftPanel.VisibleItems, RightPanel.VisibleItems);
         LeftPanel.SelectByNames(markLeft);
         RightPanel.SelectByNames(markRight);
         if (markLeft.Count + markRight.Count == 0)

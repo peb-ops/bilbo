@@ -31,14 +31,24 @@ public partial class FilePanel : UserControl
     }
 
     const double MeterWidth = 64;
+    /// <summary>More changed names than this in one batch: re-read the whole folder instead.</summary>
+    const int MaxIncrementalChanges = 300;
+    /// <summary>Under constant activity (a long copy into this folder), still refresh at least this often.</summary>
+    static readonly TimeSpan MaxRefreshDelay = TimeSpan.FromMilliseconds(1500);
+    const int MaxParallelSizes = 4;
 
     readonly ObservableCollection<PanelTab> tabs = new();
     readonly Dictionary<string, string> lastPathPerDrive = new(StringComparer.OrdinalIgnoreCase);
-    readonly DispatcherTimer refreshTimer;
+    readonly DispatcherTimer refreshTimer, loadingTimer;
     readonly List<FileItem> markedItems = new();
+    readonly HashSet<string> pendingChanges = new(StringComparer.OrdinalIgnoreCase);
+    bool pendingFullReload;
+    DateTime firstPendingAt;
     PanelTab active = null!;
     FileSystemWatcher? watcher;
     FileItem? cursorItem;
+    CancellationTokenSource? sizeCts;
+    int loadsRunning, sizeRuns;
 
     string typeAhead = "";
     DateTime typeAheadAt;
@@ -68,8 +78,10 @@ public partial class FilePanel : UserControl
         InitializeComponent();
         TabsList.ItemsSource = tabs;
 
-        refreshTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(400) };
-        refreshTimer.Tick += async (_, _) => { refreshTimer.Stop(); await ReloadAsync(); };
+        refreshTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(300) };
+        refreshTimer.Tick += async (_, _) => { refreshTimer.Stop(); await FlushChangesAsync(); };
+        loadingTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(250) };
+        loadingTimer.Tick += (_, _) => { loadingTimer.Stop(); ShowLoading(true); };
 
         GotKeyboardFocus += (_, _) => Activated?.Invoke(this);
         PreviewMouseDown += Panel_PreviewMouseDown;
@@ -82,6 +94,7 @@ public partial class FilePanel : UserControl
         {
             ThemeService.Changed -= ApplyHeaderStyle;
             watcher?.Dispose();
+            CancelSizeCalc();
         };
     }
 
@@ -173,8 +186,9 @@ public partial class FilePanel : UserControl
 
         string old = tab.FolderPath;
         bool changed = !PathUtil.Same(old, path);
+        if (changed) CancelSizeCalc();
 
-        var error = await tab.LoadAsync(path);
+        var error = await LoadTabAsync(tab, path);
         if (error == PanelTab.Superseded) return false;
         if (error != null)
         {
@@ -209,15 +223,18 @@ public partial class FilePanel : UserControl
         bool hadFocus = FileGrid.IsKeyboardFocusWithin;
         var selected = FileGrid.SelectedItems.Cast<FileItem>().Select(i => i.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
         focusName ??= FocusedItem?.Name;
-        // Keep calculated folder sizes across refreshes.
+        // Running calculations belong to the old rows; keep finished folder sizes across the refresh.
+        CancelSizeCalc();
         var sizes = tab.Items.Where(i => i.IsDirectory && !i.IsParent && i.Size >= 0)
                              .ToDictionary(i => i.Name, i => i.Size, StringComparer.OrdinalIgnoreCase);
+        pendingChanges.Clear();
+        pendingFullReload = false;
 
         string path = tab.FolderPath;
         if (!Directory.Exists(path))
             path = PathUtil.ExistingAncestor(path) ?? Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
 
-        var error = await tab.LoadAsync(path);
+        var error = await LoadTabAsync(tab, path);
         if (error != null || active != tab) return;
 
         foreach (var item in tab.Items)
@@ -415,16 +432,17 @@ public partial class FilePanel : UserControl
     async Task SwitchToTabAsync(PanelTab tab)
     {
         if (active != null && active != tab) active.LastFocusedName = FocusedItem?.Name;
+        CancelSizeCalc();
         active = tab;
         UpdateTabStates();
 
         // Always re-read: inactive tabs are not watched for changes.
-        var error = await tab.LoadAsync(tab.FolderPath);
+        var error = await LoadTabAsync(tab, tab.FolderPath);
         if (error == PanelTab.Superseded || active != tab) return;
         if (error != null)
         {
             var fallback = PathUtil.ExistingAncestor(tab.FolderPath) ?? Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-            if (await tab.LoadAsync(fallback) != null || active != tab) return;
+            if (await LoadTabAsync(tab, fallback) != null || active != tab) return;
         }
         tab.AddHistory(tab.FolderPath);
         Bind(tab.LastFocusedName, IsActivePanel);
@@ -577,14 +595,51 @@ public partial class FilePanel : UserControl
 
     public void FocusFilter() { FilterBox.Focus(); FilterBox.SelectAll(); }
 
+    /// <summary>
+    /// Calculates folder sizes, up to <see cref="MaxParallelSizes"/> at a time, showing running totals.
+    /// Stopped by <see cref="CancelSizeCalc"/> (navigating, switching tabs, refreshing, Esc).
+    /// </summary>
     public async Task CalcSizesAsync(IEnumerable<FileItem> items)
     {
-        foreach (var dir in items.Where(i => i.IsDirectory && !i.IsParent).ToList())
-        {
-            dir.BeginSizeCalc();
-            dir.EndSizeCalc(await Task.Run(() => PathUtil.DirectorySize(dir.FullPath)));
-        }
+        var dirs = items.Where(i => i.IsDirectory && !i.IsParent && !i.IsCalculating).ToList();
+        if (dirs.Count == 0) return;
+        var cts = sizeCts ??= new CancellationTokenSource();
+        var token = cts.Token;
+        sizeRuns++;
+        foreach (var d in dirs) d.BeginSizeCalc();
         UpdateStatus();
+
+        var queue = new Queue<FileItem>(dirs);
+        // Workers resume on the UI thread after each await, so the queue needs no locking.
+        async Task Worker()
+        {
+            while (!token.IsCancellationRequested && queue.TryDequeue(out var dir))
+            {
+                var progress = new Progress<long>(bytes => { dir.ReportSizeProgress(bytes); UpdateStatus(); });
+                try
+                {
+                    long size = await Task.Run(() => PathUtil.DirectorySize(dir.FullPath, token, progress), token);
+                    dir.EndSizeCalc(size);
+                    UpdateStatus();
+                }
+                catch (OperationCanceledException) { dir.CancelSizeCalc(); }
+            }
+        }
+        await Task.WhenAll(Enumerable.Range(0, Math.Min(MaxParallelSizes, dirs.Count)).Select(_ => Worker()));
+        foreach (var d in queue) d.CancelSizeCalc(); // never started
+        if (--sizeRuns == 0 && sizeCts == cts) sizeCts = null;
+        UpdateStatus();
+    }
+
+    /// <summary>True while folder sizes are being calculated (Esc stops them).</summary>
+    public bool IsCalculatingSizes => sizeCts != null;
+
+    public void CancelSizeCalc()
+    {
+        var cts = sizeCts;
+        if (cts == null) return;
+        sizeCts = null;
+        cts.Cancel();
     }
 
     public Task CalcAllSizesAsync() => CalcSizesAsync(active.View.Cast<FileItem>());
@@ -687,23 +742,109 @@ public partial class FilePanel : UserControl
                              | NotifyFilters.LastWrite | NotifyFilters.Attributes,
                 InternalBufferSize = 64 * 1024,
             };
-            FileSystemEventHandler changed = (_, _) => Dispatcher.BeginInvoke(ScheduleRefresh);
+            // Events arrive on thread-pool threads; queue the names on the UI thread.
+            FileSystemEventHandler changed = (_, e) => Dispatcher.BeginInvoke(() => QueueChange(w, e.Name, null, false));
             w.Created += changed;
             w.Deleted += changed;
             w.Changed += changed;
-            w.Renamed += (_, _) => Dispatcher.BeginInvoke(ScheduleRefresh);
-            w.Error += (_, _) => Dispatcher.BeginInvoke(ScheduleRefresh);
+            w.Renamed += (_, e) => Dispatcher.BeginInvoke(() => QueueChange(w, e.Name, e.OldName, false));
+            // Buffer overflow (or the folder went away): individual names were lost, re-read everything.
+            w.Error += (_, _) => Dispatcher.BeginInvoke(() => QueueChange(w, null, null, true));
             w.EnableRaisingEvents = true;
+            pendingChanges.Clear();
+            pendingFullReload = false;
             watcher = w;
         }
         catch { /* some locations cannot be watched */ }
     }
 
-    /// <summary>Debounced: refreshes after 400 ms without further changes.</summary>
+    void QueueChange(FileSystemWatcher source, string? name, string? oldName, bool full)
+    {
+        if (source != watcher) return; // from a folder we already left
+        if (full) pendingFullReload = true;
+        if (!string.IsNullOrEmpty(name)) pendingChanges.Add(name);
+        if (!string.IsNullOrEmpty(oldName)) pendingChanges.Add(oldName);
+        if (pendingChanges.Count > MaxIncrementalChanges) pendingFullReload = true;
+        ScheduleRefresh();
+    }
+
+    /// <summary>Debounced: 300 ms after the last change, but no later than <see cref="MaxRefreshDelay"/> after the first.</summary>
     void ScheduleRefresh()
     {
+        var now = DateTime.UtcNow;
+        if (!refreshTimer.IsEnabled) firstPendingAt = now;
+        else if (now - firstPendingAt >= MaxRefreshDelay) return; // let the running timer fire
         refreshTimer.Stop();
         refreshTimer.Start();
+    }
+
+    /// <summary>Applies queued watcher changes: only the changed rows, or a full reload when that's cheaper or required.</summary>
+    async Task FlushChangesAsync()
+    {
+        var tab = active;
+        bool full = pendingFullReload || !Directory.Exists(tab.FolderPath);
+        var names = pendingChanges.ToList();
+        pendingChanges.Clear();
+        pendingFullReload = false;
+        if (full) { await ReloadAsync(); return; }
+        if (names.Count == 0) return;
+
+        bool hadFocus = FileGrid.IsKeyboardFocusWithin;
+        var cursor = FocusedItem;
+        var fallback = cursor != null && names.Contains(cursor.Name, StringComparer.OrdinalIgnoreCase) ? NeighborName([cursor]) : null;
+
+        if (!await tab.ApplyChangesAsync(names) || active != tab) return;
+
+        // The cursor row was removed (deleted, renamed, or replaced after a case change): put it somewhere sensible.
+        if (cursor != null && !tab.Items.Contains(cursor))
+        {
+            var target = FindByName(cursor.Name) ?? FindByName(fallback) ?? tab.View.Cast<FileItem>().FirstOrDefault();
+            if (target != null) FocusItem(target, hadFocus);
+        }
+        RecalcTotals();
+        UpdateFreeSpace();
+        UpdateMarks();
+        UpdateStatus();
+        SelectionInfoChanged?.Invoke(this);
+    }
+
+    #endregion
+
+    #region Loading indicator
+
+    /// <summary>Loads a folder into a tab; slow loads (over 250 ms) show a progress bar and "Loading…".</summary>
+    async Task<string?> LoadTabAsync(PanelTab tab, string path)
+    {
+        if (loadsRunning++ == 0) loadingTimer.Start();
+        try
+        {
+            return await tab.LoadAsync(path);
+        }
+        finally
+        {
+            if (--loadsRunning == 0)
+            {
+                loadingTimer.Stop();
+                ShowLoading(false);
+            }
+        }
+    }
+
+    void ShowLoading(bool show)
+    {
+        bool shown = LoadingBar.Visibility == Visibility.Visible;
+        if (show == shown) return;
+        LoadingBar.Visibility = show ? Visibility.Visible : Visibility.Hidden;
+        LoadingBar.IsIndeterminate = show;
+        if (show)
+        {
+            StatusMain.Text = "Loading…";
+            StatusDetail.Text = "";
+        }
+        else
+        {
+            UpdateStatus();
+        }
     }
 
     #endregion
@@ -798,6 +939,9 @@ public partial class FilePanel : UserControl
             case Key.Apps:
             case Key.F10 when mods == ModifierKeys.Shift:
                 RequestContextMenu();
+                break;
+            case Key.Escape when IsCalculatingSizes:
+                CancelSizeCalc();
                 break;
             case Key.Escape when active.Filter.Length > 0:
                 FilterBox.Text = "";

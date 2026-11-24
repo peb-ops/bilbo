@@ -1,7 +1,6 @@
 using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.IO;
-using System.IO.Enumeration;
 using System.Runtime.CompilerServices;
 using System.Windows.Data;
 using Bilbo.Services;
@@ -16,8 +15,7 @@ public sealed class PanelTab : INotifyPropertyChanged
 
     int loadVersion;
     string folderPath;
-    string filter = "";
-    string[] filterParts = [];
+    NameFilter filter = new("");
 
     public PanelTab(string initialPath)
     {
@@ -71,13 +69,12 @@ public sealed class PanelTab : INotifyPropertyChanged
     /// <summary>Quick filter. Plain text matches substrings; wildcards (* ?) match names; ';' separates patterns.</summary>
     public string Filter
     {
-        get => filter;
+        get => filter.Text;
         set
         {
             value ??= "";
-            if (value == filter) return;
-            filter = value;
-            filterParts = value.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            if (value == filter.Text) return;
+            filter = new NameFilter(value);
             View.Refresh();
             OnChanged();
         }
@@ -130,15 +127,71 @@ public sealed class PanelTab : INotifyPropertyChanged
     bool Matches(object o)
     {
         var f = (FileItem)o;
-        if (f.IsParent || filterParts.Length == 0) return true;
-        foreach (var part in filterParts)
+        return f.IsParent || filter.Matches(f.Name);
+    }
+
+    /// <summary>
+    /// Watcher update: re-reads only the named entries of the current folder and adds, removes or updates their rows.
+    /// Existing rows are updated in place (selection and cursor survive). Returns false if a full load replaced
+    /// the listing meanwhile. Note: an updated row keeps its position until the next full load, even if its
+    /// new size/date would sort it elsewhere.
+    /// </summary>
+    public async Task<bool> ApplyChangesAsync(IReadOnlyCollection<string> names)
+    {
+        int version = loadVersion;
+        var items = Items;
+        var dir = FolderPath;
+        bool hidden = ShowHidden;
+        var fresh = await Task.Run(() => names.Select(n => (Name: n, Item: Stat(dir, n, hidden))).ToList());
+        if (version != loadVersion || items != Items) return false;
+
+        var index = new Dictionary<string, FileItem>(StringComparer.OrdinalIgnoreCase);
+        foreach (var i in items) if (!i.IsParent) index[i.Name] = i;
+
+        foreach (var (name, item) in fresh)
         {
-            bool wildcard = part.Contains('*') || part.Contains('?');
-            if (wildcard ? FileSystemName.MatchesWin32Expression(part, f.Name, ignoreCase: true)
-                         : f.Name.Contains(part, StringComparison.OrdinalIgnoreCase))
-                return true;
+            index.TryGetValue(name, out var existing);
+            if (item == null)
+            {
+                if (existing != null) { items.Remove(existing); index.Remove(name); }
+            }
+            else if (existing == null)
+            {
+                items.Add(item);
+                index[item.Name] = item;
+            }
+            else if (existing.IsDirectory != item.IsDirectory || existing.Name != item.Name) // type or case changed
+            {
+                items.Remove(existing);
+                items.Add(item);
+                index[item.Name] = item;
+            }
+            else
+            {
+                existing.UpdateFrom(item);
+            }
         }
-        return false;
+        return true;
+    }
+
+    /// <summary>One entry of <paramref name="dir"/> as a row, or null if it is gone or hidden by the current setting.</summary>
+    static FileItem? Stat(string dir, string name, bool showHidden)
+    {
+        try
+        {
+            var path = Path.Combine(dir, name);
+            var actual = PathUtil.ActualName(path); // real casing; null if it doesn't exist
+            if (actual == null) return null;
+            path = Path.Combine(dir, actual);
+            FileSystemInfo fsi = Directory.Exists(path) ? new DirectoryInfo(path) : new FileInfo(path);
+            if (!fsi.Exists) return null;
+            if (!showHidden && (fsi.Attributes & (FileAttributes.Hidden | FileAttributes.System)) != 0) return null;
+            return FileItem.From(fsi);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
     }
 
     static List<FileItem> Enumerate(string dir, bool showHidden)

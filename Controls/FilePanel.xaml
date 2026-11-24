@@ -286,6 +286,10 @@
                 </DockPanel>
             </Border>
 
+            <!-- Shown for folders that take more than 250 ms to read; always reserves its 2 px so the grid doesn't jump -->
+            <ProgressBar x:Name="LoadingBar" DockPanel.Dock="Top" Height="2" MinHeight="2" Margin="0" Padding="0" BorderThickness="0"
+                         Visibility="Hidden" IsIndeterminate="False" Background="Transparent" Foreground="{DynamicResource BilboAccent}" />
+
             <DataGrid x:Name="FileGrid"
                       AutoGenerateColumns="False" IsReadOnly="True"
                       SelectionMode="Extended" SelectionUnit="FullRow"

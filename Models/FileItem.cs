@@ -9,16 +9,28 @@ namespace Bilbo.Models;
 /// <summary>One row in a file panel (file, folder or the ".." parent entry).</summary>
 public sealed class FileItem : INotifyPropertyChanged
 {
-    long size = -1;
+    long size = -1, sizeBeforeCalc = -1;
     bool calculating, isCursor, isMarked;
+    DateTime modified;
+    FileAttributes attributes;
 
     public required string Name { get; init; }
     public required string FullPath { get; init; }
     public bool IsDirectory { get; init; }
     public bool IsParent { get; init; }
-    public DateTime Modified { get; init; }
-    public FileAttributes Attributes { get; init; }
     public ImageSource? Icon { get; init; }
+
+    public DateTime Modified
+    {
+        get => modified;
+        set { if (modified != value) { modified = value; OnChanged(); OnChanged(nameof(DateText)); OnChanged(nameof(ToolTipText)); } }
+    }
+
+    public FileAttributes Attributes
+    {
+        get => attributes;
+        set { if (attributes != value) { attributes = value; OnChanged(); OnChanged(nameof(IsHidden)); } }
+    }
 
     /// <summary>Friendly type from the shell, e.g. "PDF Document", "File folder".</summary>
     public string TypeName { get; init; } = "";
@@ -50,7 +62,7 @@ public sealed class FileItem : INotifyPropertyChanged
 
     public string SizeText =>
         IsParent ? "" :
-        calculating ? "…" :
+        calculating ? (size > 0 ? Format.Size(size) + "…" : "…") :
         IsDirectory && size < 0 ? "" :
         Format.Size(size);
 
@@ -71,8 +83,22 @@ public sealed class FileItem : INotifyPropertyChanged
 
     public bool IsHidden => !IsParent && (Attributes & (FileAttributes.Hidden | FileAttributes.System)) != 0;
 
-    public void BeginSizeCalc() { calculating = true; OnChanged(nameof(SizeText)); }
+    public bool IsCalculating => calculating;
+
+    public void BeginSizeCalc() { sizeBeforeCalc = size; calculating = true; Size = 0; }
+    /// <summary>Running total while a folder size is being calculated.</summary>
+    public void ReportSizeProgress(long bytes) { if (calculating) Size = bytes; }
     public void EndSizeCalc(long bytes) { calculating = false; Size = bytes; }
+    /// <summary>Stopped (navigated away, Esc): back to the previous value.</summary>
+    public void CancelSizeCalc() { if (!calculating) return; calculating = false; Size = sizeBeforeCalc; }
+
+    /// <summary>Takes over what a file-system change can alter (watcher updates), keeping this object so selection survives.</summary>
+    public void UpdateFrom(FileItem fresh)
+    {
+        Modified = fresh.Modified;
+        Attributes = fresh.Attributes;
+        if (!IsDirectory && !calculating && size != fresh.Size) Size = fresh.Size;
+    }
 
     public static FileItem CreateParent(string parentPath) => new()
     {

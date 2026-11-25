@@ -136,6 +136,7 @@ public sealed class PanelTab : INotifyPropertyChanged
     {
         int version = ++loadVersion;
         bool hidden = ShowHidden, flat = flatView;
+        long started = System.Diagnostics.Stopwatch.GetTimestamp();
         List<FileItem> list;
         string? note = null;
         try
@@ -155,6 +156,7 @@ public sealed class PanelTab : INotifyPropertyChanged
         LoadNote = note;
         FolderPath = dir;
         OnChanged(nameof(View));
+        Perf.Record(flat ? Perf.FlatScan : Perf.FolderLoad, Perf.Since(started)); // read + sort + view, not painting
         return null;
     }
 

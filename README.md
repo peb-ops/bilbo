@@ -48,6 +48,7 @@ version tag such as `v1.2.0` also publishes the exe and creates the release.
 - Alt+F7 Find Files (name patterns, optional containing text, subfolders)
 - Favorites, command line (`cd` navigates, anything else runs via `cmd /k`), F9 terminal (Windows Terminal if installed)
 - **Shortcuts & features guide** (F1, Help menu, or the button at the bottom of the sidebar): a card over the dimmed window listing every feature and key in groups, with a filter box; Esc or a click outside closes it. Opens once by itself on first launch
+- **Performance window** (Ctrl+Shift+F12, Help menu): live CPU, memory, managed heap, GC and threads for Bilbo and the search helper (which reports its own index size per drive and journal activity over the pipe); UI input delay with hitches over 100 ms; count / last / median / p95 / worst of folder loads, flat scans, folder sizes, instant searches, index builds and journal checks. Samples once a second only while open; "Copy report" puts a text snapshot on the clipboard. The timings are also published as the .NET meter `Bilbo`: `dotnet-counters monitor -n Bilbo --counters Bilbo,System.Runtime`
 - Settings persisted to `%APPDATA%\Bilbo\settings.json` (window, tabs, sort, favorites, editor, hidden files)
 
 ## Keyboard
@@ -72,6 +73,7 @@ version tag such as `v1.2.0` also publishes the exe and creates the release.
 | Ctrl+Q | Preview pane | Shift+F2 | Compare folders |
 | Ctrl+M | Batch rename | Ctrl+Y | Synchronize panels |
 | Ctrl+Shift+B | Flat view | Ctrl+Shift+S | Space map |
+| Ctrl+Shift+F12 | Performance window | | |
 
 ## Layout
 
@@ -80,9 +82,10 @@ Models/    FileItem, PanelTab (listing/sort/filter/history, incremental updates,
            NameFilter, FolderCompare, PanelSync, FavoriteNode, AppSettings
 Services/  ShellOps (IFileOperation, conflicts, clipboard), ShellContextMenu (IContextMenu), ShellIcons (icons + type names),
            BatchRename, ThemeService (palette + accent, BilboXxx brushes), SettingsStore, Util,
-           FileIndex (instant-search index), NtfsVolume (MFT + USN journal), IndexerHost (elevated helper), InstantSearch (client)
+           FileIndex (instant-search index), NtfsVolume (MFT + USN journal), IndexerHost (elevated helper), InstantSearch (client),
+           Perf (operation timings, process snapshots, UI delay probe, helper stats)
 Controls/  FilePanel (tabs, breadcrumb, filter, grid, status, drag/drop, watcher), PlacesRail (sidebar), PreviewPane, GuideOverlay (F1)
-Dialogs/   TransferDialog (F5/F6), BatchRenameDialog, InputDialog, ViewerWindow, FindFilesWindow
+Dialogs/   TransferDialog (F5/F6), BatchRenameDialog, InputDialog, ViewerWindow, FindFilesWindow, PerfWindow
 Assets/    Bilbo.ico (generated)      tools/  make-icon.ps1      tests/  Bilbo.Tests (xUnit)
 MainWindow  menu, panels, command line, F-key bar, command dispatch
 ```

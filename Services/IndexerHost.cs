@@ -6,14 +6,18 @@ namespace Bilbo.Services;
 
 /// <summary>
 /// Pipe messages between Bilbo and its indexer helper. BinaryWriter framing, one message per flush.
-/// Bilbo → helper: Query(id, text, includeHidden, max).
-/// Helper → Bilbo: Status(text, items, ready) and Results(id, total, ms, hits).
+/// Bilbo → helper: Query(id, text, includeHidden, max) and StatsRequest.
+/// Helper → Bilbo: Status(text, items, ready), Results(id, total, ms, hits) and Stats(<see cref="HelperStats"/>).
 /// </summary>
 static class IndexProtocol
 {
+    // Bilbo → helper
     public const byte Query = 1;
+    public const byte StatsRequest = 2;
+    // Helper → Bilbo
     public const byte Status = 1;
     public const byte Results = 2;
+    public const byte Stats = 3;
 
     [DllImport("kernel32.dll", SetLastError = true)]
     public static extern bool GetNamedPipeServerProcessId(Microsoft.Win32.SafeHandles.SafePipeHandle pipe, out uint processId);
@@ -38,6 +42,7 @@ public sealed class IndexerHost
     readonly object writeGate = new();
     readonly object indexGate = new();
     readonly List<FileIndex> indexes = new();
+    readonly List<NtfsVolume> followed = new(); // under indexGate; for the change count in stats
     readonly CancellationTokenSource stop = new();
 
     IndexerHost(Stream pipe)
@@ -68,12 +73,16 @@ public sealed class IndexerHost
             while (true)
             {
                 byte type = reader.ReadByte();
-                if (type != IndexProtocol.Query) return;
-                int id = reader.ReadInt32();
-                string text = reader.ReadString();
-                bool hidden = reader.ReadBoolean();
-                int max = Math.Clamp(reader.ReadInt32(), 1, MaxResults);
-                Answer(id, new IndexQuery(text, hidden), max);
+                if (type == IndexProtocol.Query)
+                {
+                    int id = reader.ReadInt32();
+                    string text = reader.ReadString();
+                    bool hidden = reader.ReadBoolean();
+                    int max = Math.Clamp(reader.ReadInt32(), 1, MaxResults);
+                    Answer(id, new IndexQuery(text, hidden), max);
+                }
+                else if (type == IndexProtocol.StatsRequest) SendStats();
+                else return;
             }
         }
         catch (Exception ex) when (ex is IOException or EndOfStreamException or ObjectDisposedException)
@@ -101,6 +110,7 @@ public sealed class IndexerHost
         }
         hits.Sort((a, b) => a.Score.CompareTo(b.Score));
         if (hits.Count > max) hits.RemoveRange(max, hits.Count - max);
+        Perf.Record(Perf.IndexSearch, watch.Elapsed.TotalMilliseconds);
 
         lock (writeGate)
         {
@@ -114,6 +124,21 @@ public sealed class IndexerHost
                 writer.Write(h.Path);
                 writer.Write((uint)h.Attributes);
             }
+            writer.Flush();
+        }
+    }
+
+    void SendStats()
+    {
+        HelperStats stats;
+        lock (indexGate)
+            stats = new HelperStats(ProcessSnapshot.Take(),
+                indexes.Select(i => new DriveStats(i.Root, i.Count, i.ApproxBytes)).ToList(),
+                followed.Sum(v => v.ChangesApplied), Perf.Summaries());
+        lock (writeGate)
+        {
+            writer.Write(IndexProtocol.Stats);
+            stats.Write(writer);
             writer.Flush();
         }
     }
@@ -146,6 +171,7 @@ public sealed class IndexerHost
             if (token.IsCancellationRequested) return;
             try
             {
+                long started = System.Diagnostics.Stopwatch.GetTimestamp();
                 var volume = new NtfsVolume(root);
                 var index = new FileIndex(root, volume.RootFrn);
                 lock (indexGate) indexes.Add(index); // searchable while it fills
@@ -156,7 +182,9 @@ public sealed class IndexerHost
                     lastReport = Environment.TickCount64;
                     SendStatus($"Indexing {root.TrimEnd('\\')}…", ready: false);
                 }, token);
+                Perf.Record(Perf.IndexBuild(root), Perf.Since(started));
                 volumes.Add((volume, index));
+                lock (indexGate) followed.Add(volume);
             }
             catch (OperationCanceledException) { return; }
             catch (Exception) { failed.Add(root.TrimEnd('\\')); }
@@ -168,6 +196,7 @@ public sealed class IndexerHost
         // Follow changes. A reset or wrapped journal means re-reading that volume.
         while (!token.WaitHandle.WaitOne(JournalInterval))
         {
+            long check = System.Diagnostics.Stopwatch.GetTimestamp();
             for (int i = 0; i < volumes.Count; i++)
             {
                 var (volume, index) = volumes[i];
@@ -182,6 +211,7 @@ public sealed class IndexerHost
                 catch (OperationCanceledException) { return; }
                 catch (Exception) { /* transient; try again next round */ }
             }
+            Perf.Record(Perf.JournalCheck, Perf.Since(check));
         }
         foreach (var (volume, _) in volumes) volume.Dispose();
     }

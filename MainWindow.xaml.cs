@@ -24,6 +24,7 @@ public partial class MainWindow : Window
     FilePanel active;
     bool previewOn;
     InstantSearch? search;
+    PerfWindow? perfWindow;
     PanelSync? sync;
     /// <summary>The panel sync is moving right now (its own PathChanged is not mapped back).</summary>
     FilePanel? syncFollower;
@@ -280,6 +281,7 @@ public partial class MainWindow : Window
             (Key.F7, Alt) => "find",
             (Key.F8, None) => "delete",
             (Key.F9, None) => "terminal",
+            (Key.F12, Ctrl | Shift) => "perf",
             (Key.Tab, None) when !inText => "switch",
             (Key.Tab, Ctrl) => "nexttab",
             (Key.Tab, Ctrl | Shift) => "prevtab",
@@ -374,6 +376,7 @@ public partial class MainWindow : Window
                 case "drivesleft": SetActivePanel(LeftPanel); LeftPanel.OpenDriveList(); return;
                 case "drivesright": SetActivePanel(RightPanel); RightPanel.OpenDriveList(); return;
                 case "keys": Guide.Open(); return;
+                case "perf": ShowPerf(); return;
                 case "about": ShowAbout(); break;
                 case "exit": Close(); return;
             }
@@ -773,8 +776,10 @@ public partial class MainWindow : Window
     {
         var text = SearchBox.Text.Trim();
         if (search == null || text.Length == 0 || LooksLikePath(text)) return;
+        long started = System.Diagnostics.Stopwatch.GetTimestamp();
         var result = await search.QueryAsync(text, settings.ShowHidden, 200);
         if (result == null || SearchBox.Text.Trim() != text) return; // superseded by newer typing
+        Perf.Record(Perf.SearchRoundTrip, Perf.Since(started));
         var rows = await Task.Run(() => result.Hits.Select(h => new SearchRow(
             Path.GetFileName(h.Path), Path.GetDirectoryName(h.Path) ?? "", h.Path, h.IsDirectory,
             ShellIcons.Get(h.Path, h.IsDirectory, h.Attributes))).ToList());
@@ -1020,6 +1025,15 @@ public partial class MainWindow : Window
     #endregion
 
     #region Help
+
+    /// <summary>One Performance window; it measures only while open.</summary>
+    void ShowPerf()
+    {
+        if (perfWindow != null) { perfWindow.Activate(); return; }
+        perfWindow = new PerfWindow(() => search) { Owner = this };
+        perfWindow.Closed += (_, _) => perfWindow = null;
+        perfWindow.Show();
+    }
 
     void ShowAbout() => MessageBox.Show(this,
         $"Bilbo — dual-pane file manager\n\n.NET {Environment.Version}\nSettings: {SettingsStore.FilePath}",

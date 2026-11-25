@@ -87,6 +87,17 @@ public sealed class FileIndex
 
     public int Count { get { lock (gate) return alive; } }
 
+    /// <summary>Approximate memory use: entry table, name buffer and the FRN lookup (about 28 bytes per slot).</summary>
+    public long ApproxBytes
+    {
+        get
+        {
+            lock (gate)
+                return (long)entries.Length * System.Runtime.CompilerServices.Unsafe.SizeOf<Entry>()
+                       + (long)names.Length * sizeof(char) + (long)byFrn.EnsureCapacity(0) * 28;
+        }
+    }
+
     /// <summary>Adds an entry, or updates it (rename, move, attribute change) if the FRN is known.</summary>
     public void Set(ulong frn, ulong parent, string name, uint attributes)
     {

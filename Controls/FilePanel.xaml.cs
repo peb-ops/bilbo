@@ -625,7 +625,9 @@ public partial class FilePanel : UserControl
                 var progress = new Progress<long>(bytes => { dir.ReportSizeProgress(bytes); UpdateShares(); UpdateStatus(); });
                 try
                 {
+                    long started = System.Diagnostics.Stopwatch.GetTimestamp();
                     long size = await Task.Run(() => PathUtil.DirectorySize(dir.FullPath, token, progress), token);
+                    Perf.Record(Perf.FolderSize, Perf.Since(started));
                     dir.EndSizeCalc(size);
                     UpdateShares();
                     UpdateStatus();

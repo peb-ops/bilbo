@@ -1,0 +1,135 @@
+<Window x:Class="Bilbo.Dialogs.PerfWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Performance" Width="640" Height="820" MinWidth="480" MinHeight="420"
+        WindowStartupLocation="CenterOwner" ShowInTaskbar="False"
+        Background="{DynamicResource BilboBg}">
+    <Window.Resources>
+        <Style x:Key="Card" TargetType="Border">
+            <Setter Property="Background" Value="{DynamicResource BilboPanel}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource BilboStroke}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="CornerRadius" Value="8" />
+            <Setter Property="Padding" Value="16,12" />
+            <Setter Property="Margin" Value="0,0,0,12" />
+        </Style>
+        <Style x:Key="CardTitle" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="14" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="Foreground" Value="{DynamicResource BilboText}" />
+            <Setter Property="Margin" Value="0,0,0,8" />
+        </Style>
+        <Style x:Key="Head" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="11.5" />
+            <Setter Property="Foreground" Value="{DynamicResource BilboMuted}" />
+            <Setter Property="TextAlignment" Value="Right" />
+        </Style>
+
+        <!-- Label / value row; Warn colors the value -->
+        <DataTemplate x:Key="StatRow">
+            <Grid Margin="0,2">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="190" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+                <TextBlock Text="{Binding Label}" Foreground="{DynamicResource BilboMuted}" />
+                <TextBlock x:Name="Value" Grid.Column="1" Text="{Binding Value}" TextWrapping="Wrap" Foreground="{DynamicResource BilboText}" />
+            </Grid>
+            <DataTemplate.Triggers>
+                <DataTrigger Binding="{Binding Warn}" Value="True">
+                    <Setter TargetName="Value" Property="Foreground" Value="{DynamicResource BilboWarn}" />
+                </DataTrigger>
+            </DataTemplate.Triggers>
+        </DataTemplate>
+
+        <DataTemplate x:Key="OpRow">
+            <Grid Margin="0,2">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="60" />
+                    <ColumnDefinition Width="64" />
+                    <ColumnDefinition Width="64" />
+                    <ColumnDefinition Width="64" />
+                    <ColumnDefinition Width="64" />
+                </Grid.ColumnDefinitions>
+                <TextBlock x:Name="Name" Text="{Binding Name}" Foreground="{DynamicResource BilboText}" TextTrimming="CharacterEllipsis" ToolTip="{Binding Name}" />
+                <TextBlock Grid.Column="1" Text="{Binding Count}" TextAlignment="Right" Foreground="{DynamicResource BilboText2}" />
+                <TextBlock Grid.Column="2" Text="{Binding Last}" TextAlignment="Right" Foreground="{DynamicResource BilboText2}" />
+                <TextBlock Grid.Column="3" Text="{Binding Median}" TextAlignment="Right" Foreground="{DynamicResource BilboText2}" />
+                <TextBlock x:Name="P95" Grid.Column="4" Text="{Binding P95}" TextAlignment="Right" Foreground="{DynamicResource BilboText2}" />
+                <TextBlock Grid.Column="5" Text="{Binding Worst}" TextAlignment="Right" Foreground="{DynamicResource BilboText2}" />
+            </Grid>
+            <DataTemplate.Triggers>
+                <DataTrigger Binding="{Binding Warn}" Value="True">
+                    <Setter TargetName="P95" Property="Foreground" Value="{DynamicResource BilboWarn}" />
+                </DataTrigger>
+                <DataTrigger Binding="{Binding Helper}" Value="True">
+                    <Setter TargetName="Name" Property="Foreground" Value="{DynamicResource BilboText2}" />
+                </DataTrigger>
+            </DataTemplate.Triggers>
+        </DataTemplate>
+    </Window.Resources>
+
+    <DockPanel Margin="16">
+        <!-- Footer -->
+        <DockPanel DockPanel.Dock="Bottom" Margin="0,4,0,0">
+            <Button DockPanel.Dock="Right" Style="{StaticResource BilboPrimary}" Height="34" Margin="0" Content="Copy report"
+                    Click="Copy_Click" ToolTip="Put a text snapshot of everything here on the clipboard" />
+            <Button DockPanel.Dock="Right" Style="{StaticResource BilboAction}" Height="34" Content="Reset timings"
+                    Click="Reset_Click" ToolTip="Clear Bilbo's operation timings and UI hitches (the helper keeps its own until it restarts)" />
+            <TextBlock x:Name="Footer" VerticalAlignment="Center" TextWrapping="Wrap" FontSize="11.5" Margin="0,0,12,0"
+                       Foreground="{DynamicResource BilboMuted}"
+                       Text="Updates every second while open; nothing is measured in the background when closed." />
+        </DockPanel>
+
+        <ScrollViewer VerticalScrollBarVisibility="Auto">
+            <StackPanel>
+                <Border Style="{StaticResource Card}">
+                    <StackPanel>
+                        <TextBlock Style="{StaticResource CardTitle}" Text="Bilbo" />
+                        <ItemsControl x:Name="BilboRows" ItemTemplate="{StaticResource StatRow}" />
+                    </StackPanel>
+                </Border>
+
+                <Border Style="{StaticResource Card}">
+                    <StackPanel>
+                        <TextBlock Style="{StaticResource CardTitle}" Text="UI responsiveness" />
+                        <ItemsControl x:Name="UiRows" ItemTemplate="{StaticResource StatRow}" />
+                    </StackPanel>
+                </Border>
+
+                <Border Style="{StaticResource Card}">
+                    <StackPanel>
+                        <TextBlock Style="{StaticResource CardTitle}" Text="Search helper" />
+                        <ItemsControl x:Name="HelperRows" ItemTemplate="{StaticResource StatRow}" />
+                    </StackPanel>
+                </Border>
+
+                <Border Style="{StaticResource Card}">
+                    <StackPanel>
+                        <TextBlock Style="{StaticResource CardTitle}" Text="Operations (ms)" />
+                        <Grid Margin="0,0,0,4">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="60" />
+                                <ColumnDefinition Width="64" />
+                                <ColumnDefinition Width="64" />
+                                <ColumnDefinition Width="64" />
+                                <ColumnDefinition Width="64" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Style="{StaticResource Head}" Text="Operation" TextAlignment="Left" />
+                            <TextBlock Style="{StaticResource Head}" Grid.Column="1" Text="Count" />
+                            <TextBlock Style="{StaticResource Head}" Grid.Column="2" Text="Last" />
+                            <TextBlock Style="{StaticResource Head}" Grid.Column="3" Text="Median" />
+                            <TextBlock Style="{StaticResource Head}" Grid.Column="4" Text="p95" ToolTip="95 % of runs were at least this fast" />
+                            <TextBlock Style="{StaticResource Head}" Grid.Column="5" Text="Worst" />
+                        </Grid>
+                        <ItemsControl x:Name="OpRows" ItemTemplate="{StaticResource OpRow}" />
+                        <TextBlock x:Name="NoOps" Margin="0,4,0,0" TextWrapping="Wrap" Foreground="{DynamicResource BilboMuted}"
+                                   Text="Nothing measured yet: open folders, search, or calculate folder sizes." />
+                    </StackPanel>
+                </Border>
+            </StackPanel>
+        </ScrollViewer>
+    </DockPanel>
+</Window>

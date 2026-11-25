@@ -85,6 +85,7 @@
                     </MenuItem>
                     <MenuItem Header="_Help">
                         <MenuItem Header="_Shortcuts &amp; features" InputGestureText="F1" Tag="keys" Click="Cmd_Click" />
+                        <MenuItem Header="_Performance" InputGestureText="Ctrl+Shift+F12" Tag="perf" Click="Cmd_Click" />
                         <MenuItem Header="_About Bilbo" Tag="about" Click="Cmd_Click" />
                     </MenuItem>
                 </Menu>

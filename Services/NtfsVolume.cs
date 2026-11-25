@@ -66,6 +66,8 @@ public sealed class NtfsVolume : IDisposable
     public ulong RootFrn { get; }
     /// <summary>False if the volume has no active change journal: the index then won't follow changes.</summary>
     public bool HasJournal { get; private set; }
+    /// <summary>Journal records applied to the index since this volume was opened.</summary>
+    public long ChangesApplied { get; private set; }
 
     /// <summary>Reads every file and folder from the MFT into <paramref name="index"/>; reports the running count.</summary>
     public void ReadAll(FileIndex index, Action<int>? progress = null, CancellationToken token = default)
@@ -126,6 +128,7 @@ public sealed class NtfsVolume : IDisposable
                 else if ((r.Reason & (USN_REASON_FILE_CREATE | USN_REASON_RENAME_NEW_NAME | USN_REASON_BASIC_INFO_CHANGE)) != 0)
                     index.Set(r.Frn, r.Parent, r.Name, r.Attributes);
                 // RENAME_OLD_NAME alone: the matching RENAME_NEW_NAME record carries the new name and parent.
+                ChangesApplied++;
             }
             if (next == nextUsn) return true;
             nextUsn = next;

@@ -81,6 +81,7 @@ public static class ShortcutGuide
             new("Find files", "Alt+F7", "Below a folder, by name patterns and content"),
             new("Terminal here", "F9", "Windows Terminal if installed, else cmd"),
             new("Command line", "cd path", "Bottom box: cd navigates, anything else runs in cmd"),
+            new("Performance", "Ctrl+Shift+F12", "Live CPU, memory, UI delay and operation timings"),
         ]),
     ];
 

@@ -24,6 +24,7 @@ public sealed class InstantSearch : IDisposable
     NamedPipeServerStream? pipe;
     BinaryWriter? writer;
     int lastId;
+    TaskCompletionSource<HelperStats?>? statsWaiter;
 
     public State Current { get; private set; } = State.Off;
     public string StatusText { get; private set; } = "";
@@ -112,6 +113,31 @@ public sealed class InstantSearch : IDisposable
         return tcs.Task;
     }
 
+    /// <summary>The helper's resource use and timings, or null if it isn't running or doesn't answer within 2 s.</summary>
+    public async Task<HelperStats?> StatsAsync()
+    {
+        var w = writer;
+        if (Current != State.Running || w == null) return null;
+        var tcs = new TaskCompletionSource<HelperStats?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        Interlocked.Exchange(ref statsWaiter, tcs)?.TrySetResult(null);
+        try
+        {
+            lock (writeGate)
+            {
+                w.Write(IndexProtocol.StatsRequest);
+                w.Flush();
+            }
+        }
+        catch (Exception ex) when (ex is IOException or ObjectDisposedException)
+        {
+            Stopped("The search helper stopped");
+            return null;
+        }
+        var done = await Task.WhenAny(tcs.Task, Task.Delay(2000));
+        if (done != tcs.Task) Interlocked.CompareExchange(ref statsWaiter, null, tcs);
+        return done == tcs.Task ? tcs.Task.Result : null;
+    }
+
     void ReadLoop()
     {
         try
@@ -136,6 +162,11 @@ public sealed class InstantSearch : IDisposable
                     lock (pending) pending.Remove(id, out tcs);
                     tcs?.TrySetResult(new SearchResult(total, ms, hits));
                 }
+                else if (type == IndexProtocol.Stats)
+                {
+                    var stats = HelperStats.Read(reader);
+                    Interlocked.Exchange(ref statsWaiter, null)?.TrySetResult(stats);
+                }
                 else
                 {
                     break;
@@ -154,6 +185,7 @@ public sealed class InstantSearch : IDisposable
             foreach (var t in pending.Values) t.TrySetResult(null);
             pending.Clear();
         }
+        Interlocked.Exchange(ref statsWaiter, null)?.TrySetResult(null);
         pipe?.Dispose();
         pipe = null;
         writer = null;

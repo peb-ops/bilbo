@@ -1,0 +1,71 @@
+name: Build
+
+# Every push and pull request: build and run the tests.
+# A version tag (v1.2.3): also publish a self-contained Bilbo.exe and attach it to a GitHub release.
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write # create releases
+
+jobs:
+  build:
+    runs-on: windows-latest
+    env:
+      DOTNET_NOLOGO: true
+      DOTNET_CLI_TELEMETRY_OPTOUT: true
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Test
+        run: dotnet test tests/Bilbo.Tests/Bilbo.Tests.csproj -c Release
+
+      - name: Version
+        id: version
+        shell: pwsh
+        run: |
+          if ('${{ github.ref_type }}' -eq 'tag') { $v = '${{ github.ref_name }}'.TrimStart('v') }
+          else { $v = '0.0.0-ci.${{ github.run_number }}' }
+          "version=$v" >> $env:GITHUB_OUTPUT
+          Write-Host "Version $v"
+
+      - name: Publish single-file exe
+        shell: pwsh
+        run: |
+          dotnet publish Bilbo.csproj -c Release -r win-x64 --self-contained `
+            -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true `
+            -p:EnableCompressionInSingleFile=true -p:DebugType=none `
+            -p:Version=${{ steps.version.outputs.version }} -o publish
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $hash = (Get-FileHash publish/Bilbo.exe -Algorithm SHA256).Hash.ToLower()
+          "$hash  Bilbo.exe" | Set-Content publish/Bilbo.exe.sha256 -Encoding ascii
+          Get-ChildItem publish | Format-Table Name, Length
+
+      # Non-tag builds: downloadable from the workflow run for two weeks.
+      - name: Upload build
+        if: github.ref_type != 'tag'
+        uses: actions/upload-artifact@v4
+        with:
+          name: Bilbo-${{ steps.version.outputs.version }}
+          path: publish/Bilbo.exe
+          retention-days: 14
+
+      - name: Release
+        if: github.ref_type == 'tag'
+        uses: softprops/action-gh-release@v2
+        with:
+          name: Bilbo ${{ github.ref_name }}
+          generate_release_notes: true
+          prerelease: ${{ contains(github.ref_name, '-') }}
+          files: |
+            publish/Bilbo.exe
+            publish/Bilbo.exe.sha256

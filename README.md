@@ -14,6 +14,12 @@ dotnet test tests\Bilbo.Tests    # xUnit: file ops on temp folders, batch rename
 
 `Bilbo.exe "D:\some\folder"` opens that folder in the active panel.
 
+## Download
+
+[Releases](https://github.com/peb-ops/bilbo/releases) have a single self-contained `Bilbo.exe` (Windows 11 x64,
+nothing to install). Every push is built and tested by GitHub Actions (`.github/workflows/build.yml`); pushing a
+version tag such as `v1.2.0` also publishes the exe and creates the release.
+
 ## Features
 
 - Two panels with always-visible tabs (accent bar marks the active panel's tab), clickable breadcrumb path bar (click empty space / Ctrl+L to type), back/forward/up, recent folders (right-click Back)

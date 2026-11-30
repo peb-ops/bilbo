@@ -1001,6 +1001,7 @@ public partial class FilePanel : UserControl
     void History_Click(object sender, MouseButtonEventArgs e)
     {
         var menu = new ContextMenu { PlacementTarget = (UIElement)sender, Placement = PlacementMode.Bottom };
+        menu.SetResourceReference(FontFamilyProperty, "UiFont"); // else it inherits the button's icon font: no letters, just boxes
         foreach (var path in active.History)
         {
             var item = new MenuItem

@@ -405,6 +405,7 @@ public partial class MainWindow : Window
     void Settings_Click(object sender, RoutedEventArgs e)
     {
         var menu = new ContextMenu { PlacementTarget = SettingsButton, Placement = PlacementMode.Bottom };
+        menu.SetResourceReference(FontFamilyProperty, "UiFont"); // else it inherits the button's icon font: no letters, just boxes
 
         var theme = new MenuItem { Header = "Theme" };
         foreach (var (label, mode) in new[] { ("Follow Windows", "System"), ("Light", "Light"), ("Dark", "Dark") })

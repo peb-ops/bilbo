@@ -30,6 +30,7 @@ public static class ShortcutGuide
             new("Rename", "F2", "Rename the item under the cursor"),
             new("View / Edit", "F3 / F4", "Built-in viewer / your editor (Settings → Set editor)"),
             new("Copy / Move", "F5 / F6", "To the other panel, with Ask / Replace / Skip / Keep both"),
+            new("Undo", "Ctrl+Z", "Takes back renames and moves made in Bilbo; never overwrites"),
             new("New folder", "F7", "Use \\ to create nested folders"),
             new("New file", "Shift+F4", "Create a file and open it in the editor"),
             new("Recycle Bin", "F8 / Del", "Move to the Recycle Bin (Ctrl+Z in Explorer undoes)"),
@@ -42,6 +43,7 @@ public static class ShortcutGuide
             new("Preview pane", "Ctrl+Q", "Replaces the other panel and follows the cursor"),
             new("Sidebar", "Ctrl+B", "Show or hide favorites and drives"),
             new("New / close tab", "Ctrl+T / W", "Middle-click a tab to close it, right-click for more"),
+            new("Reopen closed tab", "Ctrl+Shift+T", "This panel's last 10, with their history, filter and sort"),
             new("Next / previous tab", "Ctrl+Tab", "Add Shift for the previous tab"),
         ]),
         new("Search & help", "", GuideLevel.Basic, [

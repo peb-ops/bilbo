@@ -21,6 +21,11 @@ public partial class MainWindow : Window
     readonly DispatcherTimer previewTimer = new() { Interval = TimeSpan.FromMilliseconds(120) };
     readonly DispatcherTimer searchTimer = new() { Interval = TimeSpan.FromMilliseconds(120) };
     readonly Dictionary<FilePanel, PanelTab> syncTabs = new();
+    readonly UndoHistory undo = new();
+    bool undoing;
+    readonly SessionSaver session;
+    /// <summary>Held by the first Bilbo window, the only one that saves its tabs as they change; null in later ones.</summary>
+    readonly Mutex? firstWindow = SessionSaver.TryClaim(@"Local\Bilbo.FirstWindow");
     FilePanel active;
     bool previewOn;
     InstantSearch? search;
@@ -38,11 +43,13 @@ public partial class MainWindow : Window
     {
         InitializeComponent();
         active = LeftPanel;
+        session = new SessionSaver(CapturePanels, () => SettingsStore.Save(settings), TimeSpan.FromSeconds(2));
 
         foreach (var panel in new[] { LeftPanel, RightPanel })
         {
             panel.Activated += SetActivePanel;
-            panel.PathChanged += p => { UpdateActions(); if (p == active) SchedulePreview(); FollowSync(p); };
+            panel.PathChanged += p => { UpdateActions(); if (p == active) SchedulePreview(); FollowSync(p); session.Changed(); };
+            panel.StateChanged += () => session.Changed();
             panel.SelectionInfoChanged += p => { if (p == active) { UpdateActions(); SchedulePreview(); } };
             panel.ContextMenuRequested += OnContextMenuRequested;
             panel.TabMenuRequested += OnTabMenuRequested;
@@ -107,6 +114,7 @@ public partial class MainWindow : Window
         await RightPanel.InitAsync(settings.RightPanel, settings.ShowHidden, Directory.Exists(downloads) ? downloads : home);
 
         SetActivePanel(settings.ActivePanel == 1 ? RightPanel : LeftPanel);
+        session.Start(autoSave: firstWindow != null);
         if (App.StartupPath is { } startPath) await active.NavigateAsync(startPath);
         active.FocusGrid();
 
@@ -133,12 +141,17 @@ public partial class MainWindow : Window
         double l = PanelsGrid.ColumnDefinitions[2].ActualWidth, r = PanelsGrid.ColumnDefinitions[4].ActualWidth;
         if (l + r > 0) settings.SplitRatio = l / (l + r);
 
+        settings.Theme = ThemeService.Mode;
+        session.Close();
+        firstWindow?.Dispose();
+        search?.Dispose(); // the helper exits when its pipe closes
+    }
+
+    void CapturePanels()
+    {
         settings.LeftPanel = LeftPanel.SaveState();
         settings.RightPanel = RightPanel.SaveState();
         settings.ActivePanel = active == RightPanel ? 1 : 0;
-        settings.Theme = ThemeService.Mode;
-        SettingsStore.Save(settings);
-        search?.Dispose(); // the helper exits when its pipe closes
     }
 
     #endregion
@@ -287,6 +300,7 @@ public partial class MainWindow : Window
             (Key.Tab, Ctrl) => "nexttab",
             (Key.Tab, Ctrl | Shift) => "prevtab",
             (Key.T, Ctrl) => "newtab",
+            (Key.T, Ctrl | Shift) => "reopentab",
             (Key.W, Ctrl) => "closetab",
             (Key.D, Ctrl) => "favadd",
             (Key.H, Ctrl) => "hidden",
@@ -305,6 +319,7 @@ public partial class MainWindow : Window
             (Key.C, Ctrl) when inGrid => "clipcopy",
             (Key.X, Ctrl) when inGrid => "clipcut",
             (Key.V, Ctrl) when inGrid => "paste",
+            (Key.Z, Ctrl) when inGrid => "undo", // text boxes keep their own
             (Key.C, Ctrl | Shift) when inGrid => "copypath",
             (Key.Enter, Alt) when inGrid => "props",
             (Key.Enter, Alt | Shift) when inGrid => "calcall",
@@ -337,6 +352,7 @@ public partial class MainWindow : Window
                 case "move": await CopyMoveAsync(move: true); break;
                 case "rename": await RenameAsync(); break;
                 case "batchrename": await BatchRenameAsync(); break;
+                case "undo": await UndoAsync(); break;
                 case "compare": CompareFolders(); break;
                 case "preview": SetPreview(!previewOn); return;
                 case "mkdir": await NewFolderAsync(); break;
@@ -371,6 +387,7 @@ public partial class MainWindow : Window
                     break;
                 case "newtab": await active.NewTabAsync(); break;
                 case "closetab": await active.CloseTabAsync(); break;
+                case "reopentab": await active.ReopenTabAsync(); break;
                 case "nexttab": await active.CycleTabAsync(1); break;
                 case "prevtab": await active.CycleTabAsync(-1); break;
                 case "favadd": AddFavorite(active.CurrentPath); break;
@@ -485,9 +502,16 @@ public partial class MainWindow : Window
 
         var destination = ResolveDestination(dialog.Destination, items.Count);
         var paths = items.Select(i => i.FullPath).ToList();
-        if (move) await ShellOps.MoveAsync(paths, destination, Hwnd, dialog.Conflict);
-        else await ShellOps.CopyAsync(paths, destination, Hwnd, dialog.Conflict);
+        if (move) await ShellOps.MoveAsync(paths, destination, Hwnd, dialog.Conflict, undo);
+        else await CopyFilesAsync(paths, destination, dialog.Conflict);
         await RefreshBothAsync();
+    }
+
+    /// <summary>Every copy goes through here, so undo knows about it (even a cancelled one may have copied something).</summary>
+    async Task CopyFilesAsync(IReadOnlyList<string> sources, string destination, ConflictMode mode = ConflictMode.Ask)
+    {
+        await ShellOps.CopyAsync(sources, destination, Hwnd, mode);
+        undo.NoteUncovered("your last copy");
     }
 
     /// <summary>
@@ -518,7 +542,10 @@ public partial class MainWindow : Window
 
         var next = active.NeighborName(items);
         // Permanent deletes get the shell's own confirmation dialog.
-        await ShellOps.DeleteAsync(items.Select(i => i.FullPath).ToList(), recycle: !permanent, Hwnd);
+        bool deleted = await ShellOps.DeleteAsync(items.Select(i => i.FullPath).ToList(), recycle: !permanent, Hwnd);
+        // Failed or cancelled: folders may still have lost some files; a single file that is still there hasn't.
+        if (deleted || await Task.Run(() => items.Any(i => i.IsDirectory || !File.Exists(i.FullPath))))
+            undo.NoteUncovered("your last deletion");
         await active.ReloadAsync(next);
     }
 
@@ -539,6 +566,8 @@ public partial class MainWindow : Window
         var destination = Path.Combine(Path.GetDirectoryName(item.FullPath)!, newName);
         if (item.IsDirectory) Directory.Move(item.FullPath, destination);
         else File.Move(item.FullPath, destination);
+        // Full path: Windows drops trailing dots and spaces from names.
+        undo.Add(UndoEntry.Create(UndoKind.Rename, [(item.FullPath, Path.GetFullPath(destination))]));
         await active.ReloadAsync(newName);
     }
 
@@ -546,9 +575,83 @@ public partial class MainWindow : Window
     {
         var items = active.GetTargets();
         if (items.Count == 0) return;
-        var dialog = new BatchRenameDialog(items, active.CurrentPath) { Owner = this };
+        var dialog = new BatchRenameDialog(items, active.CurrentPath) { Owner = this, Undo = undo };
         if (dialog.ShowDialog() == true) await active.ReloadAsync(dialog.FirstNewName);
     }
+
+    /// <summary>
+    /// Undoes the last rename, batch rename or move made in Bilbo. All items are checked first: if one can't be
+    /// put back, nothing changes. An entry that can't be undone is never skipped to reach an older one.
+    /// </summary>
+    async Task UndoAsync()
+    {
+        if (undoing) return;
+        undoing = true;
+        try
+        {
+            if (undo.Last is not { } entry)
+            {
+                MessageBox.Show(this, "There are no renames or moves to undo.\n\nCopies, deletions and new files or folders aren't covered.",
+                    "Undo", MessageBoxButton.OK, MessageBoxImage.Information);
+                return;
+            }
+            if (entry.Blocked != null)
+            {
+                string what = entry.Kind == UndoKind.Move ? "move" : "rename";
+                ShowError($"The last {what} can't be undone, so nothing was changed.\n\n{entry.Blocked}");
+                return;
+            }
+            if (!await CanUndoAsync(entry)) return;
+            var question = undo.Question;
+            if (question != null)
+            {
+                if (MessageBox.Show(this, question, "Undo", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
+                if (!await CanUndoAsync(entry)) return; // the question may have been open for a while
+            }
+            if (undo.Last != entry || undo.Question != question) // e.g. a move or copy that was still running finished
+            {
+                ShowError("Something else finished in the meantime, so nothing was undone. Press Ctrl+Z to try again.");
+                return;
+            }
+
+            var result = await Undo.RunAsync(entry, Hwnd);
+            undo.Complete(entry, result.Remaining);
+
+            var back = result.PutBack.FirstOrDefault()?.From;
+            bool shownHere = back != null && PathUtil.Same(Path.GetDirectoryName(back), active.CurrentPath);
+            await active.ReloadAsync(shownHere ? Path.GetFileName(back) : null);
+            await Other.ReloadAsync();
+
+            if (!result.Complete) ShowError(Describe(result));
+            else if (entry.Kind == UndoKind.Rename && !shownHere && !PathUtil.Same(Path.GetDirectoryName(back), Other.CurrentPath))
+                MessageBox.Show(this, $"Renamed back to:\n{back}", "Undo", MessageBoxButton.OK, MessageBoxImage.Information); // not visible in either panel
+        }
+        finally { undoing = false; }
+    }
+
+    async Task<bool> CanUndoAsync(UndoEntry entry)
+    {
+        var problems = await Task.Run(() => Undo.Check(entry));
+        if (problems.Count == 0) return true;
+        ShowError("This can't be undone right now, so nothing was changed.\n\n" + Lines(problems));
+        return false;
+    }
+
+    static string Describe(UndoResult r)
+    {
+        var parts = new List<string> { r.PutBack.Count == 0 ? "Nothing was put back to its old place." : $"Put back: {r.PutBack.Count}." };
+        if (r.Error != null) parts.Add(r.Error);
+        if (r.Remaining.Count > 0)
+            parts.Add("Not put back (Ctrl+Z tries again). Now at:\n" + Lines(r.Remaining.Select(i => i.To).ToList()));
+        if (r.Elsewhere.Count > 0)
+            parts.Add("Not at the old name:\n" + Lines(r.Elsewhere.Select(e =>
+                e.Where != null ? $"{e.Item.From}\n   is now {e.Where}" : $"{e.Item.From}\n   Bilbo couldn't tell where it is now").ToList()));
+        return "The undo didn't finish completely.\n\n" + string.Join("\n\n", parts);
+    }
+
+    /// <summary>The first lines of a list, so a message box stays on the screen.</summary>
+    static string Lines(IReadOnlyList<string> lines, int max = 8) =>
+        string.Join("\n", lines.Take(max)) + (lines.Count > max ? $"\n…and {lines.Count - max} more" : "");
 
     /// <summary>
     /// Selects, in each panel, the files missing from the other side or newer than their counterpart
@@ -574,6 +677,7 @@ public partial class MainWindow : Window
         var name = InputDialog.Ask(this, "New folder", "Folder name (use \\ to create nested folders):", "New folder")?.Trim();
         if (string.IsNullOrEmpty(name)) return;
         Directory.CreateDirectory(Path.Combine(active.CurrentPath, name));
+        undo.NoteUncovered("creating your last folder");
         await active.ReloadAsync(name.Split('\\', '/')[0]);
     }
 
@@ -582,7 +686,11 @@ public partial class MainWindow : Window
         var name = InputDialog.Ask(this, "New file", "File name:", "New file.txt", 0, "New file".Length)?.Trim();
         if (string.IsNullOrEmpty(name)) return;
         var path = Path.Combine(active.CurrentPath, name);
-        if (!File.Exists(path)) File.Create(path).Dispose();
+        if (!File.Exists(path))
+        {
+            File.Create(path).Dispose();
+            undo.NoteUncovered("creating your last file");
+        }
         await active.ReloadAsync(Path.GetFileName(path));
         StartEditor(path);
     }
@@ -606,12 +714,12 @@ public partial class MainWindow : Window
         if (files.Length == 0) return;
         if (cut)
         {
-            await ShellOps.MoveAsync(files, active.CurrentPath, Hwnd);
+            await ShellOps.MoveAsync(files, active.CurrentPath, Hwnd, undo: undo);
             Clipboard.Clear();
         }
         else
         {
-            await ShellOps.CopyAsync(files, active.CurrentPath, Hwnd);
+            await CopyFilesAsync(files, active.CurrentPath);
         }
         await RefreshBothAsync();
     }
@@ -621,8 +729,8 @@ public partial class MainWindow : Window
         try
         {
             SetActivePanel(panel);
-            if (move) await ShellOps.MoveAsync(files, target, Hwnd);
-            else await ShellOps.CopyAsync(files, target, Hwnd);
+            if (move) await ShellOps.MoveAsync(files, target, Hwnd, undo: undo);
+            else await CopyFilesAsync(files, target);
             await RefreshBothAsync();
         }
         catch (Exception ex) { ShowError(ex.Message); }
@@ -635,6 +743,7 @@ public partial class MainWindow : Window
         {
             var verb = ShellContextMenu.Show(this, paths, extendedVerbs: Keyboard.Modifiers.HasFlag(ModifierKeys.Shift));
             if (verb == "rename") RunCommand("rename");
+            else if (verb?.ToLowerInvariant() is "delete" or "paste") undo.NoteUncovered("your last change from the right-click menu");
         }
         catch (Exception ex) { ShowError(ex.Message); }
     }
@@ -672,6 +781,8 @@ public partial class MainWindow : Window
         Add("Close tab", () => panel.CloseTabAsync(tab), tab == panel.ActiveTab ? "Ctrl+W" : null, panel.Tabs.Count > 1);
         Add("Close other tabs", () => panel.CloseOtherTabsAsync(tab), enabled: TabRules.Others(panel.Tabs, tab).Count > 0);
         Add("Close tabs to the right", () => panel.CloseTabsToRightAsync(tab), enabled: TabRules.ToTheRight(panel.Tabs, tab).Count > 0);
+        menu.Items.Add(new Separator());
+        Add("Reopen closed tab", () => panel.ReopenTabAsync(), "Ctrl+Shift+T", panel.CanReopenTab);
         menu.IsOpen = true;
     }
 

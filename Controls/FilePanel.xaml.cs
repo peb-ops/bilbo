@@ -38,6 +38,7 @@ public partial class FilePanel : UserControl
     const int MaxParallelSizes = 4;
 
     readonly ObservableCollection<PanelTab> tabs = new();
+    readonly ClosedTabs<PanelTab> closedTabs = new(capacity: 10);
     readonly Dictionary<string, string> lastPathPerDrive = new(StringComparer.OrdinalIgnoreCase);
     readonly DispatcherTimer refreshTimer, loadingTimer;
     readonly List<FileItem> markedItems = new();
@@ -63,6 +64,8 @@ public partial class FilePanel : UserControl
 
     public event Action<FilePanel>? Activated;
     public event Action<FilePanel>? PathChanged;
+    /// <summary>Something <see cref="SaveState"/> returns changed: the tabs, the current one, or its sort (folders: see PathChanged).</summary>
+    public event Action? StateChanged;
     /// <summary>Selection or cursor changed (the main window updates its action labels).</summary>
     public event Action<FilePanel>? SelectionInfoChanged;
     public event Action<FilePanel, IReadOnlyList<string>>? ContextMenuRequested;
@@ -81,6 +84,7 @@ public partial class FilePanel : UserControl
     {
         InitializeComponent();
         TabsList.ItemsSource = tabs;
+        tabs.CollectionChanged += (_, _) => StateChanged?.Invoke();
 
         refreshTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(300) };
         refreshTimer.Tick += async (_, _) => { refreshTimer.Stop(); await FlushChangesAsync(); };
@@ -422,16 +426,22 @@ public partial class FilePanel : UserControl
         await SwitchToTabAsync(tab);
     }
 
-    public async Task CloseTabAsync(PanelTab? tab = null)
+    public Task CloseTabAsync(PanelTab? tab = null)
     {
         tab ??= active;
-        if (tabs.Count <= 1) return;
-        if (tab == active)
-        {
-            int i = tabs.IndexOf(tab);
-            await SwitchToTabAsync(tabs[i + 1 < tabs.Count ? i + 1 : i - 1]);
-        }
-        tabs.Remove(tab);
+        int i = tabs.IndexOf(tab);
+        if (i < 0 || tabs.Count <= 1) return Task.CompletedTask;
+        return CloseTabsAsync([tab], tabs[i + 1 < tabs.Count ? i + 1 : i - 1]);
+    }
+
+    public bool CanReopenTab => closedTabs.Count > 0;
+
+    /// <summary>Brings back this panel's last closed tab with its history, filter and sort, where it was.</summary>
+    public Task ReopenTabAsync()
+    {
+        if (closedTabs.Reopen(tabs) is not { } tab) return Task.CompletedTask;
+        tab.ShowHidden = ShowHidden; // may have changed while it was closed
+        return SwitchToTabAsync(tab);
     }
 
     public Task CloseOtherTabsAsync(PanelTab tab) => CloseTabsAsync(TabRules.Others(tabs, tab), tab);
@@ -443,7 +453,8 @@ public partial class FilePanel : UserControl
     {
         // Remove right away, not after the load: a slow folder must not leave closing tabs clickable.
         var switching = closing.Contains(active) ? SwitchToTabAsync(keep) : Task.CompletedTask;
-        foreach (var t in closing) tabs.Remove(t);
+        foreach (var t in closing)
+            if (closedTabs.Close(tabs, t)) t.Unload(); // don't keep big listings in memory for closed tabs
         await switching;
     }
 
@@ -460,6 +471,7 @@ public partial class FilePanel : UserControl
         CancelSizeCalc();
         active = tab;
         UpdateTabStates();
+        StateChanged?.Invoke();
 
         // Always re-read: inactive tabs are not watched for changes.
         var error = await LoadTabAsync(tab, tab.FolderPath);
@@ -1133,6 +1145,7 @@ public partial class FilePanel : UserControl
             : ListSortDirection.Ascending;
         var focused = FocusedItem;
         active.SetSort(member, direction);
+        StateChanged?.Invoke();
         UpdateSortGlyphs();
         if (focused != null) FileGrid.ScrollIntoView(focused);
     }

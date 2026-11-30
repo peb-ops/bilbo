@@ -12,26 +12,34 @@ namespace Bilbo.Dialogs;
 public partial class BatchRenameDialog : Window
 {
     readonly IReadOnlyList<FileItem> items;
-    readonly string folder;
-    readonly HashSet<string> otherNames;
+    HashSet<string> otherPaths = new();
     List<RenameRow> rows = new();
     bool ready;
 
     /// <summary>Name to put the cursor on after renaming.</summary>
     public string? FirstNewName { get; private set; }
 
+    /// <summary>Where finished renames are recorded.</summary>
+    public UndoHistory? Undo { get; init; }
+
     public BatchRenameDialog(IReadOnlyList<FileItem> items, string folder)
     {
         InitializeComponent();
         this.items = items;
-        this.folder = folder;
         HeaderText.Text = items.Count == 1 ? $"Rename \"{items[0].Name}\"" : $"Rename {items.Count} items";
-        SubText.Text = $"in {folder}";
-        otherNames = BatchRename.OtherNames(folder, items);
-
-        ready = true;
-        Refresh();
-        Loaded += (_, _) => { PatternBox.Focus(); PatternBox.Select(0, 3); };
+        int folders = items.Select(i => i.Folder).Distinct(StringComparer.OrdinalIgnoreCase).Count();
+        SubText.Text = folders > 1 ? $"in {folders:N0} folders below {folder} (each item stays in its folder)" : $"in {items[0].Folder}";
+        OkButton.IsEnabled = false;
+        StatusText.Text = "Checking existing names…";
+        Loaded += async (_, _) =>
+        {
+            PatternBox.Focus();
+            PatternBox.Select(0, 3);
+            // Flat view selections can span very many folders.
+            otherPaths = await Task.Run(() => BatchRename.OtherPaths(items));
+            ready = true;
+            Refresh();
+        };
     }
 
     void Input_Changed(object sender, RoutedEventArgs e) => Refresh();
@@ -61,7 +69,7 @@ public partial class BatchRenameDialog : Window
     void Refresh()
     {
         if (!ready) return;
-        rows = BatchRename.Compute(items, folder, ReadOptions(), otherNames, out var error);
+        rows = BatchRename.Compute(items, ReadOptions(), otherPaths, out var error);
         PreviewList.ItemsSource = rows;
 
         int changed = rows.Count(r => r.Changed);
@@ -81,7 +89,7 @@ public partial class BatchRenameDialog : Window
     {
         try
         {
-            BatchRename.Apply(folder, rows);
+            BatchRename.Apply(rows, Undo);
             FirstNewName = rows.FirstOrDefault(r => r.Changed)?.NewName;
         }
         catch (Exception ex)

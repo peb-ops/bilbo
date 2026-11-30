@@ -160,6 +160,16 @@ public sealed class PanelTab : INotifyPropertyChanged
         return null;
     }
 
+    /// <summary>Drops the listing (and any load still running) but keeps history, filter, sort and view. Load again to show it.</summary>
+    public void Unload()
+    {
+        loadVersion++;
+        Items = new ObservableCollection<FileItem>();
+        View = CreateView(Items);
+        LoadNote = null;
+        OnChanged(nameof(View));
+    }
+
     public void AddHistory(string path)
     {
         History.RemoveAll(h => PathUtil.Same(h, path));
@@ -302,6 +312,38 @@ public sealed class PanelTab : INotifyPropertyChanged
 
     public event PropertyChangedEventHandler? PropertyChanged;
     void OnChanged([CallerMemberName] string? name = null) => PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));
+}
+
+/// <summary>
+/// The last closed tabs and where they were. Positions are taken as each tab is removed, so reopening
+/// in reverse order puts every tab back in its place, also after closing several at once.
+/// </summary>
+public sealed class ClosedTabs<T>(int capacity) where T : class
+{
+    readonly List<(T Tab, int Index)> closed = new();
+
+    public int Count => closed.Count;
+
+    /// <summary>Removes a tab and remembers it. False if it was already gone.</summary>
+    public bool Close(IList<T> tabs, T tab)
+    {
+        int index = tabs.IndexOf(tab);
+        if (index < 0) return false;
+        tabs.RemoveAt(index);
+        closed.Add((tab, index));
+        if (closed.Count > capacity) closed.RemoveAt(0);
+        return true;
+    }
+
+    /// <summary>Puts the last closed tab back and returns it; null if there is none.</summary>
+    public T? Reopen(IList<T> tabs)
+    {
+        if (closed.Count == 0) return null;
+        var (tab, index) = closed[^1];
+        closed.RemoveAt(closed.Count - 1);
+        tabs.Insert(Math.Min(index, tabs.Count), tab);
+        return tab;
+    }
 }
 
 /// <summary>Which tabs the "close several" commands close. The tab itself always stays.</summary>

@@ -21,6 +21,21 @@ public sealed record RenameOptions
     public RenameCase Case { get; init; }
 }
 
+/// <summary>One rename and where its item is at the moment.</summary>
+internal sealed class RenameStep(string from, string to, bool isDirectory)
+{
+    public string From { get; } = from;
+    public string To { get; } = to;
+    public string Current { get; private set; } = from;
+    public bool Done { get; set; }
+
+    public void MoveTo(string path, Action<string, string, bool> move)
+    {
+        move(Current, path, isDirectory);
+        Current = path;
+    }
+}
+
 public sealed record RenameRow(FileItem Item, string NewName, string Problem)
 {
     public string OldName => Item.Name;
@@ -36,10 +51,11 @@ public static class BatchRename
 {
     static readonly Regex TokenRegex = new(@"\[(N|E|C|D|T|P)(?::(\d{1,2}))?\]", RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
-    /// <param name="otherNames">Names in the folder that are not being renamed (targets must not collide with them).</param>
+    /// <summary>The new names. Each item stays in its own folder (in flat view they come from several).</summary>
+    /// <param name="otherPaths">Existing items in those folders that are not being renamed (see <see cref="OtherPaths"/>).</param>
     /// <param name="error">Set for a bad regex or a regex timeout; rows are still returned.</param>
-    public static List<RenameRow> Compute(IReadOnlyList<FileItem> items, string folder, RenameOptions o,
-        ISet<string> otherNames, out string? error)
+    public static List<RenameRow> Compute(IReadOnlyList<FileItem> items, RenameOptions o,
+        ISet<string> otherPaths, out string? error)
     {
         error = null;
         int digits = Math.Clamp(o.Digits, 1, 12);
@@ -66,7 +82,7 @@ public static class BatchRename
                         .PadLeft(m.Groups[2].Success ? int.Parse(m.Groups[2].Value, CultureInfo.InvariantCulture) : digits, '0'),
                 'D' => item.Modified.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
                 'T' => item.Modified.ToString("HHmmss", CultureInfo.InvariantCulture),
-                'P' => Path.GetFileName(folder.TrimEnd('\\')),
+                'P' => Path.GetFileName(item.Folder.TrimEnd('\\')),
                 _ => m.Value,
             });
 
@@ -95,7 +111,8 @@ public static class BatchRename
             names.Add(name);
         }
 
-        var counts = names.GroupBy(n => n, StringComparer.OrdinalIgnoreCase).ToDictionary(g => g.Key, g => g.Count(), StringComparer.OrdinalIgnoreCase);
+        var targets = names.Select((n, i) => PathUtil.WithSeparator(items[i].Folder) + n).ToList();
+        var counts = targets.GroupBy(p => p, StringComparer.OrdinalIgnoreCase).ToDictionary(g => g.Key, g => g.Count(), StringComparer.OrdinalIgnoreCase);
         var result = new List<RenameRow>(items.Count);
         for (int i = 0; i < items.Count; i++)
         {
@@ -103,58 +120,65 @@ public static class BatchRename
             string problem =
                 n.Length == 0 ? "Empty name" :
                 n.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 ? "Invalid character" :
-                counts[n] > 1 ? "Duplicate name" :
-                otherNames.Contains(n) ? "Already exists" : "";
+                counts[targets[i]] > 1 ? "Duplicate name" :
+                otherPaths.Contains(targets[i]) ? "Already exists" : "";
             result.Add(new RenameRow(items[i], n, problem));
         }
         return result;
     }
 
-    /// <summary>Names in <paramref name="folder"/> other than the items being renamed.</summary>
-    public static HashSet<string> OtherNames(string folder, IEnumerable<FileItem> renaming)
+    /// <summary>Full paths of everything in the items' folders except the items themselves. Slow for many folders.</summary>
+    public static HashSet<string> OtherPaths(IReadOnlyCollection<FileItem> renaming)
     {
-        var skip = new HashSet<string>(renaming.Select(i => i.Name), StringComparer.OrdinalIgnoreCase);
-        var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        try
+        var skip = new HashSet<string>(renaming.Select(i => i.FullPath), StringComparer.OrdinalIgnoreCase);
+        var paths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var folder in renaming.Select(i => i.Folder).Distinct(StringComparer.OrdinalIgnoreCase))
         {
-            foreach (var path in Directory.EnumerateFileSystemEntries(folder))
+            try
             {
-                var name = Path.GetFileName(path);
-                if (!skip.Contains(name)) names.Add(name);
+                foreach (var path in Directory.EnumerateFileSystemEntries(folder))
+                    if (!skip.Contains(path)) paths.Add(path);
             }
+            catch { /* best effort: renaming never overwrites anyway */ }
         }
-        catch { /* best effort */ }
-        return names;
+        return paths;
     }
 
     /// <summary>
-    /// Renames in two passes via temporary names, so swaps (a→b, b→a) and case-only renames work.
-    /// On failure, anything still under a temporary name is moved back and the exception is rethrown.
+    /// Renames the changed rows, each in its own folder (see <see cref="Run"/>). Whatever was renamed, even if it fails partway,
+    /// is recorded in <paramref name="undo"/>.
     /// </summary>
-    public static void Apply(string folder, IReadOnlyList<RenameRow> rows)
+    public static void Apply(IReadOnlyList<RenameRow> rows, UndoHistory? undo = null)
     {
-        var changes = rows.Where(r => r.Changed).ToList();
-        var moved = new List<(string Temp, string Original, string Final, bool Dir)>();
+        var steps = rows.Where(r => r.Changed)
+                        .Select(r => new RenameStep(r.Item.FullPath, Path.Combine(r.Item.Folder, r.NewName), r.Item.IsDirectory)).ToList();
+        try { Run(steps); }
+        finally { undo?.Add(UndoEntry.Create(UndoKind.BatchRename, steps.Where(s => s.Done).Select(s => (s.From, s.To)))); }
+    }
+
+    /// <summary>
+    /// Renames in two passes via temporary names, so swaps (a→b, b→a) and case-only renames work. Never overwrites.
+    /// On failure, anything still under a temporary name is moved back and the exception is rethrown;
+    /// <see cref="RenameStep.Current"/> says where each item is.
+    /// </summary>
+    internal static void Run(IReadOnlyList<RenameStep> steps)
+    {
         try
         {
-            foreach (var r in changes)
+            foreach (var s in steps)
+                s.MoveTo(Path.Combine(Path.GetDirectoryName(s.From)!, $".bilbo-rename-{Guid.NewGuid():N}"), Move);
+            foreach (var s in steps)
             {
-                var temp = Path.Combine(folder, $".bilbo-rename-{Guid.NewGuid():N}");
-                Move(r.Item.FullPath, temp, r.Item.IsDirectory);
-                moved.Add((temp, r.Item.FullPath, Path.Combine(folder, r.NewName), r.Item.IsDirectory));
-            }
-            for (int i = 0; i < moved.Count; i++)
-            {
-                Move(moved[i].Temp, moved[i].Final, moved[i].Dir);
-                moved[i] = moved[i] with { Temp = moved[i].Final }; // done: nothing to roll back
+                s.MoveTo(s.To, Move);
+                s.Done = true;
             }
         }
         catch
         {
-            foreach (var m in moved)
+            foreach (var s in steps)
             {
-                if (m.Temp == m.Final) continue;
-                try { Move(m.Temp, m.Original, m.Dir); } catch { /* reported by the caller */ }
+                if (s.Done || s.Current == s.From) continue;
+                try { s.MoveTo(s.From, Move); } catch { /* stays under its temporary name: see Current */ }
             }
             throw;
         }

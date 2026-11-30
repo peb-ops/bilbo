@@ -24,6 +24,7 @@ public static class ShellOps
     interface IShellItem
     {
         // Only passed to IFileOperation, never called; methods declared for a correct vtable.
+        // (GetDisplayName is called to follow moves.)
         void BindToHandler(IntPtr pbc, ref Guid bhid, ref Guid riid, out IntPtr ppv);
         void GetParent(out IShellItem ppsi);
         void GetDisplayName(uint sigdnName, out IntPtr ppszName);
@@ -34,7 +35,7 @@ public static class ShellOps
     [ComImport, Guid("947AAB5F-0A5C-4C13-B4D6-4BF7836FC9F8"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
     interface IFileOperation
     {
-        uint Advise(IntPtr pfops);
+        uint Advise(IFileOperationProgressSink pfops);
         void Unadvise(uint dwCookie);
         void SetOperationFlags(uint dwOperationFlags);
         void SetProgressMessage([MarshalAs(UnmanagedType.LPWStr)] string pszMessage);
@@ -55,6 +56,78 @@ public static class ShellOps
             [MarshalAs(UnmanagedType.LPWStr)] string? pszTemplateName, IntPtr pfopsItem);
         [PreserveSig] int PerformOperations();
         [return: MarshalAs(UnmanagedType.Bool)] bool GetAnyOperationsAborted();
+    }
+
+    [ComImport, Guid("04b0f1a7-9490-44bc-96e1-4296a31252e2"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface IFileOperationProgressSink
+    {
+        [PreserveSig] int StartOperations();
+        [PreserveSig] int FinishOperations(int hrResult);
+        [PreserveSig] int PreRenameItem(uint flags, IShellItem item, IntPtr newName);
+        [PreserveSig] int PostRenameItem(uint flags, IShellItem item, IntPtr newName, int hr, IShellItem? created);
+        [PreserveSig] int PreMoveItem(uint flags, IShellItem item, IShellItem folder, IntPtr newName);
+        [PreserveSig] int PostMoveItem(uint flags, IShellItem item, IShellItem folder, IntPtr newName, int hr, IShellItem? created);
+        [PreserveSig] int PreCopyItem(uint flags, IShellItem item, IShellItem folder, IntPtr newName);
+        [PreserveSig] int PostCopyItem(uint flags, IShellItem item, IShellItem folder, IntPtr newName, int hr, IShellItem? created);
+        [PreserveSig] int PreDeleteItem(uint flags, IShellItem item);
+        [PreserveSig] int PostDeleteItem(uint flags, IShellItem item, int hr, IShellItem? created);
+        [PreserveSig] int PreNewItem(uint flags, IShellItem folder, IntPtr newName);
+        [PreserveSig] int PostNewItem(uint flags, IShellItem folder, IntPtr newName, IntPtr templateName, uint attributes, int hr, IShellItem? created);
+        [PreserveSig] int UpdateProgress(uint total, uint soFar);
+        [PreserveSig] int ResetTimer();
+        [PreserveSig] int PauseTimer();
+        [PreserveSig] int ResumeTimer();
+    }
+
+    /// <summary>Tells a <see cref="MoveTracker"/> where the moved sources (not the files inside moved folders) landed.</summary>
+    [ComVisible(true)]
+    sealed class MoveSink(MoveTracker tracker) : IFileOperationProgressSink
+    {
+        // The shell's own spelling of each source path (it may expand short names) -> the path we passed in.
+        readonly Dictionary<string, string> sources = new(StringComparer.OrdinalIgnoreCase);
+
+        public void Register(IShellItem item, string source) => sources[PathOf(item) ?? source] = source;
+
+        public int PostMoveItem(uint flags, IShellItem item, IShellItem folder, IntPtr newName, int hr, IShellItem? created)
+        {
+            try
+            {
+                if (hr >= 0 && created != null && PathOf(item) is { } from && sources.TryGetValue(from, out var source)
+                    && PathOf(created) is { } to)
+                    tracker.Landed(source, to);
+            }
+            catch { /* not reported: the move then can't be undone, but must not fail */ }
+            return 0;
+        }
+
+        public int StartOperations() => 0;
+        public int FinishOperations(int hrResult) => 0;
+        public int PreRenameItem(uint flags, IShellItem item, IntPtr newName) => 0;
+        public int PostRenameItem(uint flags, IShellItem item, IntPtr newName, int hr, IShellItem? created) => 0;
+        public int PreMoveItem(uint flags, IShellItem item, IShellItem folder, IntPtr newName) => 0;
+        public int PreCopyItem(uint flags, IShellItem item, IShellItem folder, IntPtr newName) => 0;
+        public int PostCopyItem(uint flags, IShellItem item, IShellItem folder, IntPtr newName, int hr, IShellItem? created) => 0;
+        public int PreDeleteItem(uint flags, IShellItem item) => 0;
+        public int PostDeleteItem(uint flags, IShellItem item, int hr, IShellItem? created) => 0;
+        public int PreNewItem(uint flags, IShellItem folder, IntPtr newName) => 0;
+        public int PostNewItem(uint flags, IShellItem folder, IntPtr newName, IntPtr templateName, uint attributes, int hr, IShellItem? created) => 0;
+        public int UpdateProgress(uint total, uint soFar) => 0;
+        public int ResetTimer() => 0;
+        public int PauseTimer() => 0;
+        public int ResumeTimer() => 0;
+    }
+
+    static string? PathOf(IShellItem item)
+    {
+        const uint SIGDN_FILESYSPATH = 0x80058000;
+        IntPtr name = IntPtr.Zero;
+        try
+        {
+            item.GetDisplayName(SIGDN_FILESYSPATH, out name);
+            return Marshal.PtrToStringUni(name);
+        }
+        catch (Exception ex) when (ex is COMException or ArgumentException) { return null; } // not a file system item
+        finally { Marshal.FreeCoTaskMem(name); }
     }
 
     [ComImport, Guid("3AD05575-8857-4850-9277-11B85BDB8E09")]
@@ -78,6 +151,12 @@ public static class ShellOps
 
     enum Op { Copy, Move, Delete }
 
+    /// <summary>One source and, for copy and move, where it goes (a null name keeps its own).</summary>
+    readonly record struct Work(string Source, string? Folder = null, string? NewName = null);
+
+    static List<Work> WorkFor(IEnumerable<string> sources, string? folder = null, string? newName = null) =>
+        sources.Select(s => new Work(s, folder, newName)).ToList();
+
     public static Task<bool> CopyAsync(IReadOnlyList<string> sources, string destination, IntPtr hwnd,
         ConflictMode mode = ConflictMode.Ask)
     {
@@ -88,22 +167,36 @@ public static class ShellOps
         bool sameFolder = newName == null && sources.Any(s => PathUtil.Same(Path.GetDirectoryName(s), folder));
         uint flags = FOF_ALLOWUNDO | FOFX_ADDUNDORECORD | FOF_NOCONFIRMMKDIR | FOFX_SHOWELEVATIONPROMPT
                    | ConflictFlags(mode) | (sameFolder ? FOF_RENAMEONCOLLISION : 0);
-        return RunAsync(Op.Copy, sources, folder, newName, flags, hwnd);
+        return RunAsync(Op.Copy, WorkFor(sources, folder, newName), flags, hwnd);
     }
 
-    public static Task<bool> MoveAsync(IReadOnlyList<string> sources, string destination, IntPtr hwnd,
-        ConflictMode mode = ConflictMode.Ask)
+    /// <param name="undo">Where to record what was moved, even if the move fails or is cancelled partway.</param>
+    public static async Task<bool> MoveAsync(IReadOnlyList<string> sources, string destination, IntPtr hwnd,
+        ConflictMode mode = ConflictMode.Ask, UndoHistory? undo = null)
     {
         var (folder, newName) = SplitDestination(sources, destination);
         sources = WithoutExisting(sources, folder, newName, mode);
-        if (sources.Count == 0) return Task.FromResult(true);
+        if (sources.Count == 0) return true;
         uint flags = FOF_ALLOWUNDO | FOFX_ADDUNDORECORD | FOF_NOCONFIRMMKDIR | FOFX_SHOWELEVATIONPROMPT | ConflictFlags(mode);
-        return RunAsync(Op.Move, sources, folder, newName, flags, hwnd);
+        var work = WorkFor(sources, folder, newName);
+        if (undo == null) return await RunAsync(Op.Move, work, flags, hwnd);
+
+        var tracker = new MoveTracker();
+        await Task.Run(() => tracker.Plan(sources.Select(s =>
+            (s, Path.Combine(folder, newName ?? Path.GetFileName(s.TrimEnd('\\', '/')))))));
+        try { return await RunAsync(Op.Move, work, flags, hwnd, tracker); }
+        finally { undo.Add(await Task.Run(tracker.Finish)); }
     }
+
+    /// <summary>Undo: moves items back to their old folders and names. A name taken meanwhile is never overwritten
+    /// (the item gets a free name instead).</summary>
+    internal static Task<bool> MoveBackAsync(IReadOnlyList<UndoItem> items, IntPtr hwnd, MoveTracker tracker) =>
+        RunAsync(Op.Move, items.Select(i => new Work(i.To, Path.GetDirectoryName(i.From), Path.GetFileName(i.From))).ToList(),
+            FOF_ALLOWUNDO | FOFX_ADDUNDORECORD | FOFX_SHOWELEVATIONPROMPT | FOF_RENAMEONCOLLISION, hwnd, tracker);
 
     /// <param name="recycle">True: Recycle Bin (caller already confirmed). False: permanent, the shell asks for confirmation.</param>
     public static Task<bool> DeleteAsync(IReadOnlyList<string> paths, bool recycle, IntPtr hwnd) =>
-        RunAsync(Op.Delete, paths, null, null,
+        RunAsync(Op.Delete, WorkFor(paths),
             recycle ? FOF_ALLOWUNDO | FOFX_RECYCLEONDELETE | FOFX_ADDUNDORECORD | FOF_NOCONFIRMATION | FOF_WANTNUKEWARNING
                     : FOFX_SHOWELEVATIONPROMPT,
             hwnd);
@@ -139,7 +232,7 @@ public static class ShellOps
         }).ToList();
     }
 
-    static Task<bool> RunAsync(Op op, IReadOnlyList<string> sources, string? folder, string? newName, uint flags, IntPtr hwnd)
+    static Task<bool> RunAsync(Op op, IReadOnlyList<Work> work, uint flags, IntPtr hwnd, MoveTracker? tracker = null)
     {
         if (Silent) flags |= FOF_SILENT | FOF_NOERRORUI;
         // PerformOperations blocks until done (and shows its own UI); run it on its own STA thread so Bilbo stays responsive.
@@ -148,18 +241,28 @@ public static class ShellOps
         {
             IFileOperation? fo = null;
             var items = new List<IShellItem>();
+            var folders = new Dictionary<string, IShellItem>(StringComparer.OrdinalIgnoreCase);
+            var sink = tracker == null ? null : new MoveSink(tracker);
+            uint? cookie = null;
             try
             {
                 fo = (IFileOperation)new FileOperationCoClass();
                 fo.SetOperationFlags(flags);
                 if (hwnd != IntPtr.Zero) fo.SetOwnerWindow(hwnd);
 
-                IShellItem? target = folder == null ? null : CreateItem(folder);
-                if (target != null) items.Add(target);
-                foreach (var source in sources)
+                if (sink != null) cookie = fo.Advise(sink);
+
+                foreach (var (source, folder, newName) in work)
                 {
+                    IShellItem? target = null;
+                    if (folder != null && !folders.TryGetValue(folder, out target))
+                    {
+                        folders[folder] = target = CreateItem(folder);
+                        items.Add(target);
+                    }
                     var item = CreateItem(source);
                     items.Add(item);
+                    sink?.Register(item, source);
                     switch (op)
                     {
                         case Op.Copy: fo.CopyItem(item, target!, newName, IntPtr.Zero); break;
@@ -175,6 +278,7 @@ public static class ShellOps
             catch (Exception ex) { tcs.SetException(ex); }
             finally
             {
+                if (cookie is { } c) try { fo!.Unadvise(c); } catch (COMException) { /* released below anyway */ }
                 foreach (var i in items) Marshal.ReleaseComObject(i);
                 if (fo != null) Marshal.ReleaseComObject(fo);
             }

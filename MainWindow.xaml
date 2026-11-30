@@ -24,6 +24,8 @@
                 </Grid.ColumnDefinitions>
                 <Menu Background="Transparent" VerticalAlignment="Center" FontSize="13">
                     <MenuItem Header="_Files">
+                        <MenuItem Header="_Undo rename or move" InputGestureText="Ctrl+Z" Tag="undo" Click="Cmd_Click" />
+                        <Separator />
                         <MenuItem Header="_View" InputGestureText="F3" Tag="view" Click="Cmd_Click" />
                         <MenuItem Header="_Edit" InputGestureText="F4" Tag="edit" Click="Cmd_Click" />
                         <MenuItem Header="_Copy…" InputGestureText="F5" Tag="copy" Click="Cmd_Click" />
@@ -77,6 +79,7 @@
                     <MenuItem Header="_Tabs">
                         <MenuItem Header="_New tab" InputGestureText="Ctrl+T" Tag="newtab" Click="Cmd_Click" />
                         <MenuItem Header="_Close tab" InputGestureText="Ctrl+W" Tag="closetab" Click="Cmd_Click" />
+                        <MenuItem Header="_Reopen closed tab" InputGestureText="Ctrl+Shift+T" Tag="reopentab" Click="Cmd_Click" />
                         <MenuItem Header="Ne_xt tab" InputGestureText="Ctrl+Tab" Tag="nexttab" Click="Cmd_Click" />
                         <MenuItem Header="_Previous tab" InputGestureText="Ctrl+Shift+Tab" Tag="prevtab" Click="Cmd_Click" />
                     </MenuItem>

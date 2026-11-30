@@ -303,3 +303,13 @@ public sealed class PanelTab : INotifyPropertyChanged
     public event PropertyChangedEventHandler? PropertyChanged;
     void OnChanged([CallerMemberName] string? name = null) => PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));
 }
+
+/// <summary>Which tabs the "close several" commands close. The tab itself always stays.</summary>
+public static class TabRules
+{
+    public static List<T> Others<T>(IReadOnlyList<T> tabs, T tab) where T : class =>
+        tabs.Contains(tab) ? tabs.Where(t => !t.Equals(tab)).ToList() : [];
+
+    public static List<T> ToTheRight<T>(IReadOnlyList<T> tabs, T tab) where T : class =>
+        tabs.SkipWhile(t => !t.Equals(tab)).Skip(1).ToList();
+}

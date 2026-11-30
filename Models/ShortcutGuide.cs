@@ -41,7 +41,7 @@ public static class ShortcutGuide
             new("Hidden files", "Ctrl+H", "Show or hide hidden and system files"),
             new("Preview pane", "Ctrl+Q", "Replaces the other panel and follows the cursor"),
             new("Sidebar", "Ctrl+B", "Show or hide favorites and drives"),
-            new("New / close tab", "Ctrl+T / W", "Middle-click a tab to close it"),
+            new("New / close tab", "Ctrl+T / W", "Middle-click a tab to close it, right-click for more"),
             new("Next / previous tab", "Ctrl+Tab", "Add Shift for the previous tab"),
         ]),
         new("Search & help", "", GuideLevel.Basic, [

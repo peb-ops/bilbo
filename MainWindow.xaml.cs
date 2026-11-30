@@ -45,6 +45,7 @@ public partial class MainWindow : Window
             panel.PathChanged += p => { UpdateActions(); if (p == active) SchedulePreview(); FollowSync(p); };
             panel.SelectionInfoChanged += p => { if (p == active) { UpdateActions(); SchedulePreview(); } };
             panel.ContextMenuRequested += OnContextMenuRequested;
+            panel.TabMenuRequested += OnTabMenuRequested;
             panel.FilesDropped += OnFilesDropped;
             panel.SetRowHeight(settings.CompactRows ? 30 : 34);
         }
@@ -637,6 +638,56 @@ public partial class MainWindow : Window
         catch (Exception ex) { ShowError(ex.Message); }
     }
 
+    /// <summary>Tab menu: everything acts on the clicked tab, which need not be the current one.</summary>
+    void OnTabMenuRequested(FilePanel panel, PanelTab tab)
+    {
+        SetActivePanel(panel);
+        var path = tab.FolderPath;
+        var menu = new ContextMenu { PlacementTarget = panel };
+
+        void Add(string header, Func<Task> action, string? gesture = null, bool enabled = true)
+        {
+            var item = new MenuItem { Header = header, InputGestureText = gesture ?? "", IsEnabled = enabled };
+            item.Click += async (_, _) =>
+            {
+                try
+                {
+                    await action();
+                    if (IsActive) active.FocusGrid();
+                }
+                catch (Exception ex) { ShowError(ex.Message); }
+            };
+            menu.Items.Add(item);
+        }
+
+        menu.Items.Add(Places.FavoriteMenuItem(path, group => AddFavorite(path, group)));
+        menu.Items.Add(new Separator());
+        Add("New tab here", () => panel.NewTabAsync(path, tab));
+        Add("Open in new tab in other panel", () => OpenInOtherTabAsync(panel, path));
+        menu.Items.Add(new Separator());
+        Add("Copy path", () => { Clipboard.SetText(path); return Task.CompletedTask; });
+        Add("Open in File Explorer", () => OpenInExplorerAsync(path));
+        menu.Items.Add(new Separator());
+        Add("Close tab", () => panel.CloseTabAsync(tab), tab == panel.ActiveTab ? "Ctrl+W" : null, panel.Tabs.Count > 1);
+        Add("Close other tabs", () => panel.CloseOtherTabsAsync(tab), enabled: TabRules.Others(panel.Tabs, tab).Count > 0);
+        Add("Close tabs to the right", () => panel.CloseTabsToRightAsync(tab), enabled: TabRules.ToTheRight(panel.Tabs, tab).Count > 0);
+        menu.IsOpen = true;
+    }
+
+    async Task OpenInOtherTabAsync(FilePanel from, string path)
+    {
+        if (previewOn) SetPreview(false); // the other panel is hidden behind the preview
+        var other = from == LeftPanel ? RightPanel : LeftPanel;
+        await WithoutSync(() => other.NewTabAsync(path));
+    }
+
+    static async Task OpenInExplorerAsync(string path)
+    {
+        // Explorer silently opens another folder if this one is gone.
+        if (!await Task.Run(() => Directory.Exists(path))) throw new DirectoryNotFoundException($"Folder not found:\n{path}");
+        Process.Start(new ProcessStartInfo("explorer.exe", $"\"{path}\""))?.Dispose();
+    }
+
     async Task RefreshBothAsync()
     {
         await active.ReloadAsync();
@@ -975,10 +1026,10 @@ public partial class MainWindow : Window
 
     #region Favorites
 
-    void AddFavorite(string path)
+    void AddFavorite(string path, FavoriteNode? group = null)
     {
         if (!settings.ShowPlaces) { settings.ShowPlaces = true; ApplySidebar(); } // show where it went
-        Places.AddFavorite(path);
+        Places.AddFavorite(path, group);
     }
 
     void FavMenu_SubmenuOpened(object sender, RoutedEventArgs e)

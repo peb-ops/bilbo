@@ -23,6 +23,7 @@ version tag such as `v1.2.0` also publishes the exe and creates the release.
 ## Features
 
 - Two panels with always-visible tabs (accent bar marks the active panel's tab), clickable breadcrumb path bar (click empty space / Ctrl+L to type), back/forward/up, recent folders (right-click Back)
+- Right-click a tab: add to (or remove from) favorites, new tab here, open in a new tab in the other panel, copy path, open in File Explorer, close this / other tabs / tabs to the right
 - Sidebar (Ctrl+B): favorites organized in folders (nested, collapsible, drag & drop to reorder/move, drop a folder to add; right-click to rename/move/remove), drives with usage bars
 - Sortable columns (Name / Type / Size / Modified) with friendly dates ("Today 16:19"); Type hides when a panel is narrow
 - Cursor vs. selection are distinct: cursor = outlined row, selected = check mark + tint; status line leads with the selection ("2 selected · 86.9 MB")

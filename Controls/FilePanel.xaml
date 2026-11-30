@@ -212,7 +212,8 @@
                     Background="{DynamicResource BilboChrome2}" BorderBrush="{DynamicResource BilboStrokeSoft}" BorderThickness="0,0,0,1">
                 <ScrollViewer HorizontalScrollBarVisibility="Hidden" VerticalScrollBarVisibility="Disabled" Padding="6,0">
                     <StackPanel Orientation="Horizontal" VerticalAlignment="Bottom">
-                        <ItemsControl x:Name="TabsList" ItemTemplate="{StaticResource TabTemplate}" PreviewMouseUp="TabsList_PreviewMouseUp">
+                        <ItemsControl x:Name="TabsList" ItemTemplate="{StaticResource TabTemplate}" PreviewMouseUp="TabsList_PreviewMouseUp"
+                                      MouseRightButtonUp="TabsList_MouseRightButtonUp">
                             <ItemsControl.ItemsPanel>
                                 <ItemsPanelTemplate>
                                     <StackPanel Orientation="Horizontal" />

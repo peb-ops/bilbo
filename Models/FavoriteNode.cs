@@ -88,6 +88,14 @@ public static class FavoriteTree
     public static bool ContainsPath(IEnumerable<FavoriteNode> root, string path) =>
         Walk(root).Any(n => !n.IsGroup && PathUtil.Same(n.Path, path));
 
+    /// <summary>Removes the favorite pointing at a folder, whichever group it is in. False if there is none.</summary>
+    public static bool RemovePath(ObservableCollection<FavoriteNode> root, string path)
+    {
+        var found = Walk(root).Where(n => !n.IsGroup && PathUtil.Same(n.Path, path)).ToList();
+        foreach (var node in found) ParentList(root, node)?.Remove(node);
+        return found.Count > 0;
+    }
+
     /// <summary>
     /// Returns the settings' favorites tree, creating it on first use from the old flat list
     /// plus the usual Windows folders (they used to be the sidebar's "Quick access").

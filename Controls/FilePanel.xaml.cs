@@ -66,11 +66,14 @@ public partial class FilePanel : UserControl
     /// <summary>Selection or cursor changed (the main window updates its action labels).</summary>
     public event Action<FilePanel>? SelectionInfoChanged;
     public event Action<FilePanel, IReadOnlyList<string>>? ContextMenuRequested;
+    /// <summary>A tab (not necessarily the current one) was right-clicked.</summary>
+    public event Action<FilePanel, PanelTab>? TabMenuRequested;
     /// <summary>(panel, source paths, target folder, move?)</summary>
     public event Action<FilePanel, string[], string, bool>? FilesDropped;
 
     public bool ShowHidden { get; private set; }
     public PanelTab ActiveTab => active;
+    public IReadOnlyList<PanelTab> Tabs => tabs;
     public string CurrentPath => active.FolderPath;
     public FileItem? FocusedItem => FileGrid.CurrentItem as FileItem ?? FileGrid.SelectedItem as FileItem;
 
@@ -410,10 +413,12 @@ public partial class FilePanel : UserControl
 
     #region Tabs
 
-    public async Task NewTabAsync(string? path = null)
+    /// <summary>Opens a tab next to <paramref name="after"/> (default: the current tab), with its folder and sort unless a path is given.</summary>
+    public async Task NewTabAsync(string? path = null, PanelTab? after = null)
     {
-        var tab = CreateTab(path ?? active.FolderPath, active.NormalSort.Member, active.NormalSort.Direction);
-        tabs.Insert(tabs.IndexOf(active) + 1, tab);
+        after ??= active;
+        var tab = CreateTab(path ?? after.FolderPath, after.NormalSort.Member, after.NormalSort.Direction);
+        tabs.Insert(tabs.IndexOf(after) + 1, tab);
         await SwitchToTabAsync(tab);
     }
 
@@ -427,6 +432,19 @@ public partial class FilePanel : UserControl
             await SwitchToTabAsync(tabs[i + 1 < tabs.Count ? i + 1 : i - 1]);
         }
         tabs.Remove(tab);
+    }
+
+    public Task CloseOtherTabsAsync(PanelTab tab) => CloseTabsAsync(TabRules.Others(tabs, tab), tab);
+
+    public Task CloseTabsToRightAsync(PanelTab tab) => CloseTabsAsync(TabRules.ToTheRight(tabs, tab), tab);
+
+    /// <summary>Closes several tabs; shows <paramref name="keep"/> if the current tab is one of them.</summary>
+    async Task CloseTabsAsync(IReadOnlyList<PanelTab> closing, PanelTab keep)
+    {
+        // Remove right away, not after the load: a slow folder must not leave closing tabs clickable.
+        var switching = closing.Contains(active) ? SwitchToTabAsync(keep) : Task.CompletedTask;
+        foreach (var t in closing) tabs.Remove(t);
+        await switching;
     }
 
     public Task CycleTabAsync(int delta)
@@ -484,6 +502,13 @@ public partial class FilePanel : UserControl
             _ = CloseTabAsync(t);
             e.Handled = true;
         }
+    }
+
+    void TabsList_MouseRightButtonUp(object sender, MouseButtonEventArgs e)
+    {
+        if ((e.OriginalSource as FrameworkElement)?.DataContext is not PanelTab t) return;
+        TabMenuRequested?.Invoke(this, t);
+        e.Handled = true;
     }
 
     #endregion

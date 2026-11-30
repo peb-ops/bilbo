@@ -65,6 +65,26 @@ public partial class PlacesRail : UserControl
         return true;
     }
 
+    /// <summary>
+    /// Menu item for any folder: "Remove from favorites" if it is one, else "Add to favorites"
+    /// (a submenu to pick the group when there are groups; null = top level).
+    /// </summary>
+    public MenuItem FavoriteMenuItem(string path, Action<FavoriteNode?> add)
+    {
+        if (FavoriteTree.ContainsPath(root, path))
+            return Item("Remove from favorites", () => { if (FavoriteTree.RemovePath(root, path)) FavoritesChanged?.Invoke(); });
+
+        var groups = FavoriteTree.Groups(root).ToList();
+        if (groups.Count == 0) return Item("Add to favorites", () => add(null));
+
+        var menu = new MenuItem { Header = "Add to favorites" };
+        menu.Items.Add(Item("Top level", () => add(null)));
+        menu.Items.Add(new Separator());
+        foreach (var (group, depth) in groups)
+            menu.Items.Add(Item(new string(' ', depth * 4) + group.Name, () => add(group)));
+        return menu;
+    }
+
     public void NewGroup(FavoriteNode? parent = null)
     {
         var name = InputDialog.Ask(Owner!, "New folder", "Name of the new favorites folder:", "New folder")?.Trim();

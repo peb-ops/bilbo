@@ -1255,17 +1255,26 @@ public partial class FilePanel : UserControl
         if (FindAncestor<DataGridRow>(e.OriginalSource)?.Item is FileItem { IsDirectory: true } dir)
             target = dir.FullPath;
 
-        var t = target;
-        if (files.Any(f => PathUtil.Same(f, t)) || files.All(f => PathUtil.Same(Path.GetDirectoryName(f), t)))
+        return DropEffect(files, target, e.KeyStates, e.AllowedEffects);
+    }
+
+    /// <summary>
+    /// Dropping <paramref name="files"/> on <paramref name="target"/>: Explorer's rules (move on the same drive, copy
+    /// across drives; Ctrl copies, Shift moves). None when dropping a folder on itself or files where they already are.
+    /// </summary>
+    public static DragDropEffects DropEffect(string[] files, string target, DragDropKeyStates keys, DragDropEffects allowed)
+    {
+        if (files.Length == 0) return DragDropEffects.None;
+        if (files.Any(f => PathUtil.Same(f, target)) || files.All(f => PathUtil.Same(Path.GetDirectoryName(f), target)))
             return DragDropEffects.None;
 
-        bool ctrl = (e.KeyStates & DragDropKeyStates.ControlKey) != 0;
-        bool shift = (e.KeyStates & DragDropKeyStates.ShiftKey) != 0;
+        bool ctrl = (keys & DragDropKeyStates.ControlKey) != 0;
+        bool shift = (keys & DragDropKeyStates.ShiftKey) != 0;
         bool sameDrive = string.Equals(Path.GetPathRoot(files[0]), Path.GetPathRoot(target), StringComparison.OrdinalIgnoreCase);
         var wanted = ctrl ? DragDropEffects.Copy : shift ? DragDropEffects.Move : sameDrive ? DragDropEffects.Move : DragDropEffects.Copy;
 
-        if ((e.AllowedEffects & wanted) != 0) return wanted;
-        return (e.AllowedEffects & DragDropEffects.Copy) != 0 ? DragDropEffects.Copy : DragDropEffects.None;
+        if ((allowed & wanted) != 0) return wanted;
+        return (allowed & DragDropEffects.Copy) != 0 ? DragDropEffects.Copy : DragDropEffects.None;
     }
 
     void FileGrid_MouseRightButtonUp(object sender, MouseButtonEventArgs e)

@@ -61,6 +61,12 @@ public partial class MainWindow : Window
         Places.OpenInOtherRequested += async path => await WithoutSync(() => Other.NavigateAsync(path));
         Places.FavoritesChanged += () => SettingsStore.Save(settings);
         Places.GuideRequested += () => Guide.Open();
+        Places.FilesDropped += (files, target, move) => OnFilesDropped(active, files, target, move);
+        Places.ShellMenuRequested += path => OnContextMenuRequested(active, [path]);
+        Places.FollowPanel = settings.FollowFolderTree;
+        Places.FavoritesHeight = settings.FavoritesHeight;
+        Places.LayoutChanged += () => { settings.FavoritesHeight = Places.FavoritesHeight; SettingsStore.Save(settings); };
+        _ = Places.SetShowHiddenAsync(settings.ShowHidden);
         Guide.Closed += () => { if (IsActive) active.FocusGrid(); };
         Places.SetTree(FavoriteTree.Initialize(settings));
 
@@ -438,6 +444,11 @@ public partial class MainWindow : Window
         menu.Items.Add(Toggle("Compact rows", settings.CompactRows, () => SetCompact(!settings.CompactRows)));
         menu.Items.Add(Toggle("Show sidebar", settings.ShowPlaces, () => { settings.ShowPlaces = !settings.ShowPlaces; ApplySidebar(); }, "Ctrl+B"));
         menu.Items.Add(Toggle("Show hidden files", settings.ShowHidden, () => RunCommand("hidden"), "Ctrl+H"));
+        menu.Items.Add(Toggle("Folder tree follows the current folder", settings.FollowFolderTree, () =>
+        {
+            settings.FollowFolderTree = Places.FollowPanel = !settings.FollowFolderTree;
+            if (Places.FollowPanel) Places.SetCurrent(active.CurrentPath, force: true);
+        }));
         menu.Items.Add(Toggle("Ask before moving to Recycle Bin", settings.ConfirmDelete, () => settings.ConfirmDelete = !settings.ConfirmDelete));
         menu.Items.Add(Toggle("Instant search on all drives (asks for admin once per session)", settings.InstantSearch, () => _ = SetInstantSearchAsync(!settings.InstantSearch)));
         menu.Items.Add(new Separator());
@@ -1129,6 +1140,7 @@ public partial class MainWindow : Window
         UpdateToggleButtons();
         await LeftPanel.SetShowHiddenAsync(settings.ShowHidden);
         await RightPanel.SetShowHiddenAsync(settings.ShowHidden);
+        await Places.SetShowHiddenAsync(settings.ShowHidden);
     }
 
     static void OpenTerminal(string dir)

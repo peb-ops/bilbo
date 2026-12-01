@@ -19,6 +19,10 @@ public sealed class AppSettings
     public string Theme { get; set; } = "System";
     public bool CompactRows { get; set; }
     public bool ShowPlaces { get; set; } = true;
+    /// <summary>The sidebar's folder tree opens down to the active panel's folder as you navigate.</summary>
+    public bool FollowFolderTree { get; set; } = true;
+    /// <summary>Sidebar: height of the favorites section above the folder tree.</summary>
+    public double FavoritesHeight { get; set; } = 220;
     /// <summary>Last choice in the copy/move dialog: Ask, Replace, Skip, KeepBoth.</summary>
     public string ConflictMode { get; set; } = "Ask";
     public bool ConfirmDelete { get; set; } = true;

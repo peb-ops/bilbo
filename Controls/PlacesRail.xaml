@@ -28,12 +28,35 @@
             </HierarchicalDataTemplate.Triggers>
         </HierarchicalDataTemplate>
 
-        <Style x:Key="DriveButton" TargetType="Button" BasedOn="{StaticResource BilboFlat}">
-            <Setter Property="Padding" Value="10,8" />
-            <Setter Property="Margin" Value="0,0,0,2" />
-            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
-            <Setter Property="Foreground" Value="{DynamicResource BilboText}" />
-        </Style>
+        <!-- Drive rows keep their usage bar; folder rows are a single compact line -->
+        <HierarchicalDataTemplate x:Key="FolderTemplate" DataType="{x:Type m:FolderNode}" ItemsSource="{Binding Children}">
+            <StackPanel Margin="0,4">
+                <DockPanel>
+                    <Image x:Name="Ico" Source="{Binding Icon}" Width="16" Height="16" Margin="0,0,8,0" DockPanel.Dock="Left" />
+                    <TextBlock x:Name="Lbl" Text="{Binding Name}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" FontSize="13" />
+                </DockPanel>
+                <StackPanel x:Name="Usage" Visibility="Collapsed" Margin="24,0,0,0">
+                    <Grid Height="4" Margin="0,7,0,6" Width="150" HorizontalAlignment="Left">
+                        <Border CornerRadius="2" Background="{DynamicResource BilboTrack}" />
+                        <Border CornerRadius="2" HorizontalAlignment="Left" Width="{Binding UsedWidth}" Background="{DynamicResource BilboAccent}" />
+                    </Grid>
+                    <TextBlock Text="{Binding FreeText}" FontSize="12" Foreground="{DynamicResource BilboMuted}" />
+                </StackPanel>
+            </StackPanel>
+            <HierarchicalDataTemplate.Triggers>
+                <DataTrigger Binding="{Binding IsDrive}" Value="True">
+                    <Setter TargetName="Usage" Property="Visibility" Value="Visible" />
+                    <Setter TargetName="Lbl" Property="FontSize" Value="14" />
+                </DataTrigger>
+                <DataTrigger Binding="{Binding Path}" Value="{x:Null}">
+                    <Setter TargetName="Lbl" Property="Foreground" Value="{DynamicResource BilboMuted}" />
+                    <Setter TargetName="Lbl" Property="FontStyle" Value="Italic" />
+                </DataTrigger>
+                <DataTrigger Binding="{Binding IsCurrent}" Value="True">
+                    <Setter TargetName="Lbl" Property="FontWeight" Value="SemiBold" />
+                </DataTrigger>
+            </HierarchicalDataTemplate.Triggers>
+        </HierarchicalDataTemplate>
     </UserControl.Resources>
 
     <DockPanel>
@@ -52,10 +75,18 @@
         </Button>
     </Border>
 
-    <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-        <StackPanel Margin="0,2,4,0">
+    <!-- Favorites and the folder tree scroll separately, so favorites stay in view however deep the tree goes.
+         The splitter between them sets how much room favorites get. -->
+    <Grid Margin="0,2,4,0">
+        <Grid.RowDefinitions>
+            <RowDefinition x:Name="FavRow" Height="220" MinHeight="64" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" MinHeight="80" />
+        </Grid.RowDefinitions>
+
+        <DockPanel Grid.Row="0">
             <!-- Favorites: tree with folders -->
-            <DockPanel Margin="10,0,4,4">
+            <DockPanel DockPanel.Dock="Top" Margin="10,0,4,4">
                 <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
                     <Button Style="{StaticResource RailHeaderButton}" Content="&#xE8F4;" Click="NewGroup_Click"
                             ToolTip="New folder to organize favorites" />
@@ -65,6 +96,8 @@
                 <TextBlock Text="Favorites" Style="{StaticResource SectionHeader}" Margin="0" VerticalAlignment="Center" />
             </DockPanel>
 
+            <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+            <StackPanel>
             <TreeView x:Name="FavTree" ItemTemplate="{StaticResource FavTemplate}" Background="Transparent" BorderThickness="0"
                       Focusable="False" AllowDrop="True"
                       PreviewMouseLeftButtonDown="FavTree_PreviewMouseLeftButtonDown"
@@ -72,7 +105,7 @@
                       PreviewMouseLeftButtonUp="FavTree_PreviewMouseLeftButtonUp"
                       PreviewMouseRightButtonUp="FavTree_PreviewMouseRightButtonUp"
                       DragEnter="FavTree_DragOver" DragOver="FavTree_DragOver" DragLeave="FavTree_DragLeave" Drop="FavTree_Drop">
-                <!-- No inner ScrollViewer: the rail scrolls as a whole -->
+                <!-- No inner ScrollViewer: the favorites section scrolls as a whole -->
                 <TreeView.Template>
                     <ControlTemplate TargetType="TreeView">
                         <Border Background="Transparent" MinHeight="24">
@@ -143,29 +176,100 @@
             </TreeView>
             <TextBlock x:Name="FavEmpty" Text="Press Ctrl+D, or drag a folder here." FontSize="12" TextWrapping="Wrap"
                        Margin="10,0,10,4" Foreground="{DynamicResource BilboMuted}" />
+            </StackPanel>
+            </ScrollViewer>
+        </DockPanel>
 
-            <!-- Drives -->
-            <TextBlock Text="Drives" Style="{StaticResource SectionHeader}" Margin="10,16,10,6" />
-            <ItemsControl x:Name="DriveList">
-                <ItemsControl.ItemTemplate>
-                    <DataTemplate>
-                        <Button Style="{StaticResource DriveButton}" Click="Drive_Click" Tag="{Binding}" ToolTip="{Binding Path}">
-                            <StackPanel>
-                                <DockPanel>
-                                    <Image Source="{Binding Icon}" Width="16" Height="16" Margin="0,0,10,0" DockPanel.Dock="Left" />
-                                    <TextBlock Text="{Binding Label}" FontSize="14" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
-                                </DockPanel>
-                                <Grid Height="4" Margin="0,7,0,6">
-                                    <Border CornerRadius="2" Background="{DynamicResource BilboTrack}" />
-                                    <Border CornerRadius="2" HorizontalAlignment="Left" Width="{Binding UsedWidth}" Background="{DynamicResource BilboAccent}" />
-                                </Grid>
-                                <TextBlock Text="{Binding FreeText}" FontSize="12" Foreground="{DynamicResource BilboMuted}" />
-                            </StackPanel>
-                        </Button>
-                    </DataTemplate>
-                </ItemsControl.ItemTemplate>
-            </ItemsControl>
-        </StackPanel>
-    </ScrollViewer>
+        <GridSplitter Grid.Row="1" Height="9" HorizontalAlignment="Stretch" VerticalAlignment="Center" Background="Transparent"
+                      ResizeBehavior="PreviousAndNext" ResizeDirection="Rows" Focusable="False" DragCompleted="Splitter_DragCompleted"
+                      ToolTip="Drag to give favorites more or less room">
+            <GridSplitter.Template>
+                <ControlTemplate TargetType="GridSplitter">
+                    <Border Background="Transparent" Cursor="SizeNS">
+                        <Border Height="1" Margin="10,0,6,0" VerticalAlignment="Center" Background="{DynamicResource BilboStrokeSoft}" />
+                    </Border>
+                </ControlTemplate>
+            </GridSplitter.Template>
+        </GridSplitter>
+
+        <!-- Drives, each expandable into its folder tree -->
+        <DockPanel Grid.Row="2">
+            <TextBlock DockPanel.Dock="Top" Text="Drives &amp; folders" Style="{StaticResource SectionHeader}" Margin="10,6,10,6" />
+            <ScrollViewer x:Name="FolderScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+            <TreeView x:Name="FolderView" ItemTemplate="{StaticResource FolderTemplate}" Background="Transparent" BorderThickness="0"
+                      Focusable="False" AllowDrop="True"
+                      PreviewMouseLeftButtonDown="FolderView_PreviewMouseLeftButtonDown"
+                      PreviewMouseLeftButtonUp="FolderView_PreviewMouseLeftButtonUp"
+                      PreviewMouseRightButtonUp="FolderView_PreviewMouseRightButtonUp"
+                      DragEnter="FolderView_DragOver" DragOver="FolderView_DragOver" DragLeave="FolderView_DragLeave" Drop="FolderView_Drop">
+                <TreeView.Template>
+                    <ControlTemplate TargetType="TreeView">
+                        <Border Background="Transparent"><ItemsPresenter /></Border>
+                    </ControlTemplate>
+                </TreeView.Template>
+                <TreeView.Resources>
+                    <Style TargetType="TreeViewItem">
+                        <Setter Property="IsExpanded" Value="{Binding Expanded, Mode=TwoWay}" />
+                        <Setter Property="Focusable" Value="False" />
+                        <Setter Property="Foreground" Value="{DynamicResource BilboText}" />
+                        <Setter Property="ToolTip" Value="{Binding Path}" />
+                        <Setter Property="ToolTipService.InitialShowDelay" Value="800" />
+                        <Setter Property="Template">
+                            <Setter.Value>
+                                <ControlTemplate TargetType="TreeViewItem">
+                                    <StackPanel>
+                                        <Border x:Name="Row" CornerRadius="6" Padding="2,0,8,0" Margin="0,0,0,1"
+                                                Background="Transparent" BorderBrush="Transparent" BorderThickness="1">
+                                            <DockPanel>
+                                                <ToggleButton x:Name="Expander" DockPanel.Dock="Left" Width="18" Height="26" Margin="0,0,2,0"
+                                                              VerticalAlignment="Top" Focusable="False"
+                                                              IsChecked="{Binding IsExpanded, RelativeSource={RelativeSource TemplatedParent}}">
+                                                    <ToggleButton.Template>
+                                                        <ControlTemplate TargetType="ToggleButton">
+                                                            <Border Background="Transparent">
+                                                                <TextBlock x:Name="G" Style="{StaticResource Glyph}" Text="&#xE76C;" FontSize="9"
+                                                                           HorizontalAlignment="Center" VerticalAlignment="Center"
+                                                                           Foreground="{DynamicResource BilboMuted}" />
+                                                            </Border>
+                                                            <ControlTemplate.Triggers>
+                                                                <Trigger Property="IsChecked" Value="True">
+                                                                    <Setter TargetName="G" Property="Text" Value="&#xE70D;" />
+                                                                </Trigger>
+                                                            </ControlTemplate.Triggers>
+                                                        </ControlTemplate>
+                                                    </ToggleButton.Template>
+                                                </ToggleButton>
+                                                <ContentPresenter ContentSource="Header" VerticalAlignment="Center" />
+                                            </DockPanel>
+                                        </Border>
+                                        <ItemsPresenter x:Name="Items" Margin="12,0,0,0" />
+                                    </StackPanel>
+                                    <ControlTemplate.Triggers>
+                                        <Trigger Property="IsExpanded" Value="False">
+                                            <Setter TargetName="Items" Property="Visibility" Value="Collapsed" />
+                                        </Trigger>
+                                        <Trigger Property="HasItems" Value="False">
+                                            <Setter TargetName="Expander" Property="Visibility" Value="Hidden" />
+                                        </Trigger>
+                                        <Trigger SourceName="Row" Property="IsMouseOver" Value="True">
+                                            <Setter TargetName="Row" Property="Background" Value="{DynamicResource BilboHover}" />
+                                        </Trigger>
+                                        <DataTrigger Binding="{Binding IsCurrent}" Value="True">
+                                            <Setter TargetName="Row" Property="Background" Value="{DynamicResource BilboSegmentOn}" />
+                                        </DataTrigger>
+                                        <Trigger Property="Tag" Value="drop">
+                                            <Setter TargetName="Row" Property="Background" Value="{DynamicResource BilboAccentFaint}" />
+                                            <Setter TargetName="Row" Property="BorderBrush" Value="{DynamicResource BilboAccent}" />
+                                        </Trigger>
+                                    </ControlTemplate.Triggers>
+                                </ControlTemplate>
+                            </Setter.Value>
+                        </Setter>
+                    </Style>
+                </TreeView.Resources>
+            </TreeView>
+            </ScrollViewer>
+        </DockPanel>
+    </Grid>
     </DockPanel>
 </UserControl>

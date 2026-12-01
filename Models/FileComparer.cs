@@ -11,7 +11,7 @@ namespace Bilbo.Models;
 public sealed class FileComparer(string member, ListSortDirection direction, bool foldersFirst = true) : IComparer
 {
     [DllImport("shlwapi.dll", CharSet = CharSet.Unicode)]
-    static extern int StrCmpLogicalW(string a, string b);
+    internal static extern int StrCmpLogicalW(string a, string b);
 
     public int Compare(object? x, object? y)
     {

@@ -6,34 +6,61 @@ using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Media3D;
+using System.Windows.Threading;
 using Bilbo.Dialogs;
 using Bilbo.Models;
 using Bilbo.Services;
 
 namespace Bilbo.Controls;
 
-public sealed record DriveItem(string Label, string Path, ImageSource? Icon, string FreeText, double UsedWidth);
-
-
-/// <summary>Left sidebar: favorites (organized in folders, drag & drop) and drives with usage bars.</summary>
+/// <summary>
+/// Left sidebar: favorites (organized in folders, drag & drop) and drives with usage bars, each expandable into
+/// its folder tree. The tree follows the active panel's folder unless <see cref="FollowPanel"/> is off.
+/// </summary>
 public partial class PlacesRail : UserControl
 {
-    const double MeterWidth = 176;
+    const double MeterWidth = 150; // matches the usage bar's width in FolderTemplate
     const string FavoriteFormat = "Bilbo.Favorite";
 
     ObservableCollection<FavoriteNode> root = new();
     string current = "";
+    string revealed = "";
+    FolderTree folders = new(showHidden: false);
 
     Point dragStart;
     FavoriteNode? pressed;
-    TreeViewItem? dropHighlight;
+    FolderNode? pressedFolder;
+    TreeViewItem? dropHighlight, folderDropHighlight;
 
     public event Action<string>? NavigateRequested;
     public event Action<string>? OpenInOtherRequested;
     /// <summary>Favorites were added, removed, renamed or rearranged (time to save).</summary>
     public event Action? FavoritesChanged;
+    /// <summary>Files dropped on a folder in the tree: (files, target folder, move).</summary>
+    public event Action<string[], string, bool>? FilesDropped;
+    /// <summary>Right-click on a folder in the tree: show the Windows context menu for it.</summary>
+    public event Action<string>? ShellMenuRequested;
 
-    public PlacesRail() => InitializeComponent();
+    /// <summary>Open the tree down to the active panel's folder as you navigate (else it's only highlighted if open).</summary>
+    public bool FollowPanel { get; set; } = true;
+
+    public PlacesRail()
+    {
+        InitializeComponent();
+        FolderView.ItemsSource = folders.Roots;
+    }
+
+    /// <summary>Height of the favorites section; the folder tree gets the rest.</summary>
+    public double FavoritesHeight
+    {
+        get => FavRow.ActualHeight > 0 ? FavRow.ActualHeight : FavRow.Height.Value;
+        set { if (value > 0) FavRow.Height = new GridLength(value); }
+    }
+
+    /// <summary>The user resized the favorites section (time to save).</summary>
+    public event Action? LayoutChanged;
+
+    void Splitter_DragCompleted(object sender, DragCompletedEventArgs e) => LayoutChanged?.Invoke();
 
     /// <summary>The "Shortcuts & features" button was clicked.</summary>
     public event Action? GuideRequested;
@@ -94,22 +121,40 @@ public partial class PlacesRail : UserControl
         FavoritesChanged?.Invoke();
     }
 
-    /// <summary>Highlights favorites pointing at the active panel's folder.</summary>
-    public void SetCurrent(string path)
+    /// <summary>
+    /// Highlights favorites pointing at the active panel's folder, and that folder in the tree
+    /// (opening the tree down to it when <see cref="FollowPanel"/> is on).
+    /// </summary>
+    public void SetCurrent(string path, bool force = false)
     {
         current = path;
         foreach (var n in FavoriteTree.Walk(root)) n.IsCurrent = !n.IsGroup && PathUtil.Same(n.Path, path);
+        if (!force && PathUtil.Same(path, revealed)) return; // called on every selection change; only act when the folder changes
+        revealed = path;
+        _ = RevealAsync(path);
     }
+
+    async Task RevealAsync(string path)
+    {
+        if (string.IsNullOrEmpty(path) || !Path.IsPathFullyQualified(path)) return;
+        var node = await folders.RevealAsync(path, FollowPanel);
+        if (node == null || !FollowPanel) return;
+        // Scroll it into view once its row exists (rows for newly opened folders are built on the next layout pass).
+        await Dispatcher.InvokeAsync(() => ContainerFor(node)?.BringIntoView(), DispatcherPriority.Background);
+    }
+
+    /// <summary>Hidden folders show in the tree when they show in the panels (Ctrl+H).</summary>
+    public Task SetShowHiddenAsync(bool showHidden) => folders.SetShowHiddenAsync(showHidden);
 
     public void RefreshDrives()
     {
-        var list = new List<DriveItem>();
+        var list = new List<FolderNode>();
         foreach (var d in DriveInfo.GetDrives())
         {
             var (label, free, used) = DriveText.Describe(d);
-            list.Add(new DriveItem(label, d.Name, ShellIcons.GetDrive(d.Name), free, Math.Round(MeterWidth * used)));
+            list.Add(FolderNode.Drive(folders, d.Name, label, ShellIcons.GetDrive(d.Name), free, Math.Round(MeterWidth * used)));
         }
-        DriveList.ItemsSource = list;
+        if (folders.SetDrives(list) && revealed.Length > 0) _ = RevealAsync(revealed); // its drive may just have appeared
     }
 
     #endregion
@@ -119,10 +164,99 @@ public partial class PlacesRail : UserControl
     void NewGroup_Click(object sender, RoutedEventArgs e) => NewGroup();
     void AddCurrent_Click(object sender, RoutedEventArgs e) => AddFavorite(current);
 
-    void Drive_Click(object sender, RoutedEventArgs e)
+    #region Folder tree: click, right-click, drop
+
+    void FolderView_PreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e) =>
+        pressedFolder = FindAncestor<ToggleButton>(e.OriginalSource) == null ? FolderAt(e.OriginalSource) : null;
+
+    void FolderView_PreviewMouseLeftButtonUp(object sender, MouseButtonEventArgs e)
     {
-        if (sender is FrameworkElement { Tag: DriveItem d }) NavigateRequested?.Invoke(d.Path);
+        var node = pressedFolder;
+        pressedFolder = null;
+        if (node?.Path == null || FolderAt(e.OriginalSource) != node) return;
+        NavigateRequested?.Invoke(node.Path);
+        e.Handled = true;
     }
+
+    void FolderView_PreviewMouseRightButtonUp(object sender, MouseButtonEventArgs e)
+    {
+        if (FolderAt(e.OriginalSource) is not { Path: { } path }) return;
+        var menu = new ContextMenu { PlacementTarget = FolderView };
+        menu.Items.Add(Item("Open", () => NavigateRequested?.Invoke(path)));
+        menu.Items.Add(Item("Open in other panel", () => OpenInOtherRequested?.Invoke(path)));
+        menu.Items.Add(FavoriteMenuItem(path, group => AddFavorite(path, group)));
+        menu.Items.Add(new Separator());
+        menu.Items.Add(Item("More options (Windows menu)", () => ShellMenuRequested?.Invoke(path)));
+        menu.IsOpen = true;
+        e.Handled = true;
+    }
+
+    void FolderView_DragOver(object sender, DragEventArgs e)
+    {
+        var item = FindAncestor<TreeViewItem>(e.OriginalSource);
+        var effect = item?.DataContext is FolderNode { Path: { } target } && e.Data.GetData(DataFormats.FileDrop) is string[] files
+            ? FilePanel.DropEffect(files, target, e.KeyStates, e.AllowedEffects)
+            : DragDropEffects.None;
+        SetFolderDropHighlight(effect == DragDropEffects.None ? null : item);
+        e.Effects = effect;
+        e.Handled = true;
+    }
+
+    void FolderView_DragLeave(object sender, DragEventArgs e) => SetFolderDropHighlight(null);
+
+    void FolderView_Drop(object sender, DragEventArgs e)
+    {
+        SetFolderDropHighlight(null);
+        e.Handled = true;
+        if (FolderAt(e.OriginalSource) is not { Path: { } target } || e.Data.GetData(DataFormats.FileDrop) is not string[] files)
+            return;
+        var effect = FilePanel.DropEffect(files, target, e.KeyStates, e.AllowedEffects);
+        // Report "copy" even for moves (see FilePanel.FileGrid_Drop): we move the files ourselves.
+        e.Effects = effect == DragDropEffects.None ? DragDropEffects.None : DragDropEffects.Copy;
+        if (effect != DragDropEffects.None) FilesDropped?.Invoke(files, target, effect == DragDropEffects.Move);
+    }
+
+    void SetFolderDropHighlight(TreeViewItem? item)
+    {
+        if (folderDropHighlight == item) return;
+        if (folderDropHighlight != null) folderDropHighlight.Tag = null;
+        folderDropHighlight = item;
+        if (item != null) item.Tag = "drop";
+    }
+
+    /// <summary>The row of <paramref name="node"/>, if built (all its parents are open).</summary>
+    TreeViewItem? ContainerFor(FolderNode node)
+    {
+        ItemsControl parent = FolderView;
+        foreach (var step in PathTo(node))
+        {
+            if (parent.ItemContainerGenerator.ContainerFromItem(step) is not TreeViewItem item) return null;
+            if (step == node) return item;
+            parent = item;
+        }
+        return null;
+    }
+
+    List<FolderNode> PathTo(FolderNode node)
+    {
+        var path = new List<FolderNode>();
+        bool Find(IEnumerable<FolderNode> level)
+        {
+            foreach (var n in level)
+            {
+                path.Add(n);
+                if (n == node || (n.Expanded && Find(n.Children))) return true;
+                path.RemoveAt(path.Count - 1);
+            }
+            return false;
+        }
+        Find(folders.Roots);
+        return path;
+    }
+
+    static FolderNode? FolderAt(object? source) => FindAncestor<TreeViewItem>(source)?.DataContext as FolderNode;
+
+    #endregion
 
     #region Click, drag & drop
 

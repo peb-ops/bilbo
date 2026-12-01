@@ -58,6 +58,7 @@ public partial class FilePanel : UserControl
     Point dragStart;
     FileItem? pressedItem;
     bool selectOnMouseUp;
+    List<FileItem>? pressSelection; // the multi-selection under the first click of a possible double-click
 
     long visibleBytes;
     int visibleFiles, visibleDirs;
@@ -282,6 +283,26 @@ public partial class FilePanel : UserControl
         if (await NavigateAsync(tab.Forward.Pop(), null, recordHistory: false))
             tab.Back.Push(current);
     }
+
+    /// <summary>
+    /// Enter / double-click on <paramref name="item"/>. When it is one of several selected files, every selected
+    /// file opens (as in Explorer); a folder or ".." just navigates. Asks first for more than <see cref="OpenManyAsk"/>.
+    /// </summary>
+    void OpenItems(FileItem item, IReadOnlyList<FileItem> selection)
+    {
+        if (item.IsDirectory || item.IsParent || !selection.Contains(item)) { OpenItem(item); return; }
+        var files = selection.Where(i => !i.IsDirectory && !i.IsParent).ToList();
+        if (files.Count <= 1) { OpenItem(item); return; }
+        if (files.Count > OpenManyAsk && MessageBox.Show(Window.GetWindow(this), $"Open {files.Count} files?", "Open",
+                MessageBoxButton.OKCancel, MessageBoxImage.Question) != MessageBoxResult.OK) return;
+        var failed = new List<string>();
+        foreach (var f in files)
+            try { ShellOps.Open(f.FullPath); }
+            catch (Exception ex) { failed.Add($"{f.Name}: {ex.Message}"); }
+        if (failed.Count > 0) ShowError(string.Join("\n", failed));
+    }
+
+    const int OpenManyAsk = 15;
 
     public void OpenItem(FileItem item)
     {
@@ -1066,7 +1087,7 @@ public partial class FilePanel : UserControl
         switch (key)
         {
             case Key.Enter when mods == ModifierKeys.None:
-                if (FocusedItem is { } item) OpenItem(item);
+                if (FocusedItem is { } item) OpenItems(item, FileGrid.SelectedItems.Cast<FileItem>().ToList());
                 break;
             case Key.Enter when mods == ModifierKeys.Shift && active.FlatView:
                 // Leave flat view and show the file in its own folder.
@@ -1187,10 +1208,13 @@ public partial class FilePanel : UserControl
 
         if (e.ClickCount == 2)
         {
-            OpenItem(item);
+            // The first click may already have narrowed a multi-selection to this item; use the one it found.
+            OpenItems(item, pressSelection ?? []);
+            pressSelection = null;
             e.Handled = true;
             return;
         }
+        pressSelection = row.IsSelected && FileGrid.SelectedItems.Count > 1 ? FileGrid.SelectedItems.Cast<FileItem>().ToList() : null;
 
         dragStart = e.GetPosition(FileGrid);
         pressedItem = item;

@@ -138,6 +138,7 @@
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True">
                                 <Setter TargetName="Bd" Property="Background" Value="{DynamicResource BilboAccentTintHover}" />
+                                <Setter Property="Foreground" Value="{DynamicResource BilboAccentInkHover}" />
                             </Trigger>
                             <Trigger Property="IsPressed" Value="True">
                                 <Setter TargetName="Bd" Property="Background" Value="{DynamicResource BilboButtonPressed}" />
@@ -196,6 +197,7 @@
                         <Condition Property="IsMouseOver" Value="True" />
                     </MultiTrigger.Conditions>
                     <Setter Property="Background" Value="{DynamicResource BilboAccentTintHover}" />
+                    <Setter Property="Foreground" Value="{DynamicResource BilboAccentInkHover}" />
                 </MultiTrigger>
             </Style.Triggers>
         </Style>
@@ -211,7 +213,7 @@
                         <Condition Property="IsMouseOver" Value="True" />
                     </MultiTrigger.Conditions>
                     <Setter Property="Background" Value="{DynamicResource BilboDangerHover}" />
-                    <Setter Property="Foreground" Value="{DynamicResource BilboDangerInk}" />
+                    <Setter Property="Foreground" Value="{DynamicResource BilboDangerInkHover}" />
                 </MultiTrigger>
             </Style.Triggers>
         </Style>

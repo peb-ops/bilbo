@@ -196,10 +196,6 @@ public partial class MainWindow : Window
 
     void UpdateToggleButtons()
     {
-        bool dark = ThemeService.IsDark;
-        ThemeButton.Content = dark ? "\uE706" : "\uE708";
-        ThemeButton.ToolTip = dark ? "Switch to the light theme" : "Switch to the dark theme";
-
         HiddenButton.ToolTip = settings.ShowHidden ? "Hide hidden files (Ctrl+H)" : "Show hidden files (Ctrl+H)";
         if (settings.ShowHidden) HiddenButton.SetResourceReference(BackgroundProperty, "BilboSegmentOn");
         else HiddenButton.ClearValue(BackgroundProperty);
@@ -391,7 +387,6 @@ public partial class MainWindow : Window
                 case "hidden": await ToggleHiddenAsync(); break;
                 case "sidebar": settings.ShowPlaces = !settings.ShowPlaces; ApplySidebar(); break;
                 case "density": SetCompact(!settings.CompactRows); break;
-                case "themetoggle": SetTheme(ThemeService.IsDark ? "Light" : "Dark"); break;
                 case "refresh": await active.ReloadAsync(); break;
                 case "filter": active.FocusFilter(); return;
                 case "path": active.FocusPath(); return;

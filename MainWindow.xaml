@@ -151,8 +151,6 @@
                             Tag="preview" Click="Cmd_Click" ToolTip="Preview pane (Ctrl+Q)" />
                     <Button x:Name="HiddenButton" Style="{StaticResource BilboIcon}" Width="36" Height="36" Content="&#xE890;"
                             Tag="hidden" Click="Cmd_Click" ToolTip="Show hidden files (Ctrl+H)" />
-                    <Button x:Name="ThemeButton" Style="{StaticResource BilboIcon}" Width="36" Height="36" Content="&#xE706;"
-                            Tag="themetoggle" Click="Cmd_Click" />
                     <Button x:Name="SettingsButton" Style="{StaticResource BilboIcon}" Width="36" Height="36" Content="&#xE713;"
                             Click="Settings_Click" ToolTip="Settings" />
                 </StackPanel>

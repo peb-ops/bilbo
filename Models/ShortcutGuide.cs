@@ -1,4 +1,4 @@
-namespace Bilbo.Models;
+﻿namespace Bilbo.Models;
 
 public enum GuideLevel { Basic, Advanced }
 
@@ -18,17 +18,17 @@ public static class ShortcutGuide
     public static readonly IReadOnlyList<ShortcutGroup> Groups =
     [
         // ---- Basics: what a new user needs every day ----
-        new("Navigate", "", GuideLevel.Basic, [
-            new("Open", "Enter", "Open a folder or file (double-click works too)"),
+        new("Navigate", "î¢°", GuideLevel.Basic, [
+            new("Open", "Enter", "Open a folder or file; with several files selected, opens them all (double-click works too)"),
             new("Parent folder", "Backspace", "Go up one folder (also Alt+Up)"),
-            new("Back / Forward", "Alt+← / →", "Folder history of this tab; mouse side buttons too"),
+            new("Back / Forward", "Alt+â† / â†’", "Folder history of this tab; mouse side buttons too"),
             new("Switch panel", "Tab", "Move between the left and right panel"),
             new("Filter", "Ctrl+F", "Show only matching names: text, or *.jpg;*.png"),
-            new("Jump to name", "a–z", "Type the first letters of a name"),
+            new("Jump to name", "aâ€“z", "Type the first letters of a name"),
         ]),
-        new("Files", "", GuideLevel.Basic, [
+        new("Files", "î¢¥", GuideLevel.Basic, [
             new("Rename", "F2", "Rename the item under the cursor"),
-            new("View / Edit", "F3 / F4", "Built-in viewer / your editor (Settings → Set editor)"),
+            new("View / Edit", "F3 / F4", "Built-in viewer / your editor (Settings â†’ Set editor)"),
             new("Copy / Move", "F5 / F6", "To the other panel, with Ask / Replace / Skip / Keep both"),
             new("Create link", "Ctrl+Shift+L", "In the other panel: junction for local folders, symbolic link otherwise"),
             new("Undo", "Ctrl+Z", "Takes back renames, moves and links made in Bilbo; never overwrites"),
@@ -38,37 +38,37 @@ public static class ShortcutGuide
             new("Clipboard", "Ctrl+C / X / V", "Works with Explorer"),
             new("Select", "Ctrl+click", "Shift+click selects a range, Ctrl+A everything"),
         ]),
-        new("View & tabs", "", GuideLevel.Basic, [
+        new("View & tabs", "îœ·", GuideLevel.Basic, [
             new("Refresh", "Ctrl+R", "Re-read the folder"),
             new("Hidden files", "Ctrl+H", "Show or hide hidden and system files"),
             new("Preview pane", "Ctrl+Q", "Replaces the other panel and follows the cursor"),
             new("Sidebar", "Ctrl+B", "Show or hide favorites and drives"),
-            new("Folder tree", "Sidebar", "Open a drive's ▸ to browse its folders; click opens, drop copies or moves there"),
+            new("Folder tree", "Sidebar", "Open a drive's â–¸ to browse its folders; click opens, drop copies or moves there"),
             new("New / close tab", "Ctrl+T / W", "Middle-click a tab to close it, right-click for more"),
             new("Reopen closed tab", "Ctrl+Shift+T", "This panel's last 10, with their history, filter and sort"),
             new("Next / previous tab", "Ctrl+Tab", "Add Shift for the previous tab"),
         ]),
-        new("Search & help", "", GuideLevel.Basic, [
+        new("Search & help", "îœ¡", GuideLevel.Basic, [
             new("Search / go to", "Ctrl+K", "Instant results from all drives as you type, or a path"),
             new("Search results", "Enter", "Go to it; Ctrl+Enter opens it; Shift+Enter searches this folder"),
             new("This guide", "F1", "Shortcuts & features"),
         ]),
 
         // ---- Advanced: power features and less common keys ----
-        new("Power views", "", GuideLevel.Advanced, [
+        new("Power views", "î£½", GuideLevel.Advanced, [
             new("Flat view", "Ctrl+Shift+B", "All files in all subfolders in one list; Shift+Enter goes to a file's folder"),
             new("Space map", "Ctrl+Shift+S", "What uses the space: biggest first, with share bars"),
             new("Folder size", "Space", "Size of the folder under the cursor (live total)"),
             new("All folder sizes", "Alt+Shift+Enter", "Up to 4 folders at a time"),
             new("Stop", "Esc", "Stops size calculations and flat-view scans"),
         ]),
-        new("Two panels", "", GuideLevel.Advanced, [
+        new("Two panels", "î¢Ÿ", GuideLevel.Advanced, [
             new("Sync panels", "Ctrl+Y", "Both panels follow each other into matching subfolders"),
             new("Compare folders", "Shift+F2", "Selects missing or newer files; F5 then copies them"),
             new("Swap panels", "Ctrl+U", "Exchange the left and right folders"),
             new("Same folder", "Ctrl+E", "Open this folder in the other panel too"),
         ]),
-        new("File power tools", "", GuideLevel.Advanced, [
+        new("File power tools", "î¤", GuideLevel.Advanced, [
             new("Batch rename", "Ctrl+M", "Template, counters, find/replace and case, with preview"),
             new("Mark and move down", "Insert", "Toggle the cursor row, then go to the next one"),
             new("Delete permanently", "Shift+Del", "Skip the Recycle Bin"),
@@ -76,12 +76,12 @@ public static class ShortcutGuide
             new("Properties", "Alt+Enter", "The Windows properties dialog"),
             new("Context menu", "Menu key", "The Explorer right-click menu; Shift for extended verbs"),
         ]),
-        new("Getting around faster", "", GuideLevel.Advanced, [
+        new("Getting around faster", "îœ‡", GuideLevel.Advanced, [
             new("Type a path", "Ctrl+L", "Edit the path bar, or click empty space in it"),
             new("Drive list", "Alt+F1 / F2", "Pick a drive for the left / right panel"),
             new("Add favorite", "Ctrl+D", "Favorites can be organized in folders by drag and drop"),
         ]),
-        new("Tools", "", GuideLevel.Advanced, [
+        new("Tools", "î–", GuideLevel.Advanced, [
             new("Find files", "Alt+F7", "Below a folder, by name patterns and content"),
             new("Terminal here", "F9", "Windows Terminal if installed, else cmd"),
             new("Command line", "cd path", "Bottom box: cd navigates, anything else runs in cmd"),

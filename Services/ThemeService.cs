@@ -150,10 +150,15 @@ public static class ThemeService
         // color, strong enough to see at a glance. Copy deepens its tint; Delete deepens its red, which sits across the
         // color wheel from the cool accents, so the destructive action never looks like the others.
         var panel = Parse(theme.Colors["BilboPanel"]);
-        app.Resources["BilboButtonHover"] = MakeBrush(Blend(panel, accent, IsDark ? 0.30 : 0.16));
-        app.Resources["BilboButtonPressed"] = MakeBrush(Blend(panel, accent, IsDark ? 0.42 : 0.26));
-        app.Resources["BilboAccentTintHover"] = MakeBrush(Blend(Parse(theme.Colors["BilboAccentTint"]), accent, IsDark ? 0.40 : 0.28));
-        app.Resources["BilboDangerHover"] = MakeBrush(Blend(Parse(theme.Colors["BilboDangerSoft"]), Parse(theme.Colors["BilboDanger"]), IsDark ? 0.30 : 0.22));
+        app.Resources["BilboButtonHover"] = MakeBrush(Blend(panel, accent, IsDark ? 0.30 : 0.32));
+        app.Resources["BilboButtonPressed"] = MakeBrush(Blend(panel, accent, IsDark ? 0.42 : 0.46));
+        app.Resources["BilboAccentTintHover"] = MakeBrush(Blend(Parse(theme.Colors["BilboAccentTint"]), accent, IsDark ? 0.40 : 0.45));
+        app.Resources["BilboDangerHover"] = MakeBrush(Blend(Parse(theme.Colors["BilboDangerSoft"]), Parse(theme.Colors["BilboDanger"]), IsDark ? 0.30 : 0.38));
+        // Light themes: the hover fills above are strong enough to see, so their text deepens too to stay readable
+        // (4.5:1 or better in every light theme).
+        var black = Color.FromRgb(0, 0, 0);
+        app.Resources["BilboAccentInkHover"] = MakeBrush(IsDark ? Parse(theme.Colors["BilboAccentInk"]) : Blend(Parse(theme.Colors["BilboAccentInk"]), black, 0.45));
+        app.Resources["BilboDangerInkHover"] = MakeBrush(IsDark ? Parse(theme.Colors["BilboDangerInk"]) : Blend(Parse(theme.Colors["BilboDangerInk"]), black, 0.45));
 
         if (!hooked)
         {

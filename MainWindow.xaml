@@ -67,11 +67,7 @@
                         <MenuItem x:Name="FlatMenuItem" Header="F_lat view (all files below)" InputGestureText="Ctrl+Shift+B" IsCheckable="True" Tag="flat" Click="Cmd_Click" />
                         <MenuItem x:Name="SpaceMenuItem" Header="_Space map" InputGestureText="Ctrl+Shift+S" IsCheckable="True" Tag="space" Click="Cmd_Click" />
                         <Separator />
-                        <MenuItem Header="_Theme">
-                            <MenuItem x:Name="ThemeSystemItem" Header="Follow _Windows" IsCheckable="True" Tag="theme:System" Click="Cmd_Click" />
-                            <MenuItem x:Name="ThemeLightItem" Header="_Light" IsCheckable="True" Tag="theme:Light" Click="Cmd_Click" />
-                            <MenuItem x:Name="ThemeDarkItem" Header="_Dark" IsCheckable="True" Tag="theme:Dark" Click="Cmd_Click" />
-                        </MenuItem>
+                        <MenuItem x:Name="ThemeMenu" Header="_Theme" />
                         <Separator />
                         <MenuItem Header="_Refresh" InputGestureText="Ctrl+R" Tag="refresh" Click="Cmd_Click" />
                         <MenuItem Header="_Filter" InputGestureText="Ctrl+F" Tag="filter" Click="Cmd_Click" />
@@ -163,81 +159,89 @@
             </Grid>
         </Border>
 
-        <!-- Action bar: labels say what and where; key hints visible -->
-        <Border DockPanel.Dock="Bottom" Padding="12,10" Background="{DynamicResource BilboChrome}"
+        <!-- Bottom: command line, then every folder operation with its key. Copy / Move / Delete / Link
+             fade out while nothing is selected; Copy is tinted and Delete turns rose while they can act. -->
+        <Border DockPanel.Dock="Bottom" Background="{DynamicResource BilboChrome}"
                 BorderBrush="{DynamicResource BilboStroke}" BorderThickness="0,1,0,0">
-            <Grid>
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="Auto" />
-                    <ColumnDefinition Width="*" MinWidth="220" />
-                </Grid.ColumnDefinitions>
-                <StackPanel Orientation="Horizontal">
-                    <Button Style="{StaticResource BilboAction}" Tag="view" Click="Cmd_Click">
+            <DockPanel>
+                <DockPanel DockPanel.Dock="Top" Height="32" Margin="14,0">
+                    <TextBlock x:Name="SelectionText" DockPanel.Dock="Right" FontSize="12" VerticalAlignment="Center"
+                               Foreground="{DynamicResource BilboMuted}" />
+                    <TextBlock DockPanel.Dock="Left" Text="›" FontFamily="{StaticResource MonoFont}" FontSize="14" VerticalAlignment="Center"
+                               Foreground="{DynamicResource BilboAccent}" />
+                    <TextBlock x:Name="PromptText" DockPanel.Dock="Left" Margin="8,0,6,0" MaxWidth="360" VerticalAlignment="Center"
+                               FontFamily="{StaticResource MonoFont}" FontSize="12" TextTrimming="CharacterEllipsis"
+                               Foreground="{DynamicResource BilboMuted}" />
+                    <Grid>
+                        <TextBox x:Name="CommandBox" Style="{StaticResource BareTextBox}" FontFamily="{StaticResource MonoFont}" FontSize="12"
+                                 KeyDown="CommandBox_KeyDown"
+                                 ToolTip="Runs in the active folder (cmd /k). 'cd path' navigates the active panel." />
+                        <TextBlock Style="{StaticResource HintText}" Tag="{Binding Text, ElementName=CommandBox}"
+                                   Text="Type a command, F9 opens a terminal" FontSize="12" />
+                    </Grid>
+                </DockPanel>
+                <Border Height="1" DockPanel.Dock="Top" Background="{DynamicResource BilboStroke}" />
+                <Grid Margin="8,5">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="1.7*" />
+                        <ColumnDefinition Width="1.4*" />
+                        <ColumnDefinition Width="1.2*" />
+                        <ColumnDefinition Width="1.1*" />
+                        <ColumnDefinition Width="1.1*" />
+                    </Grid.ColumnDefinitions>
+                    <Button Style="{StaticResource BilboKey}" Tag="rename" Click="Cmd_Click" ToolTip="Rename the item under the cursor (F2)" Grid.Column="0">
                         <StackPanel Orientation="Horizontal">
-                            <TextBlock Style="{StaticResource Glyph}" Text="&#xE890;" />
-                            <TextBlock Text="View" Margin="8,0,0,0" VerticalAlignment="Center" />
-                            <Border Style="{StaticResource Kbd}"><TextBlock Style="{StaticResource KbdText}" Text="F3" /></Border>
+                            <Border Style="{StaticResource KeyCap}"><TextBlock Style="{StaticResource KeyCapText}" Text="F2" /></Border>
+                            <TextBlock Text="Rename" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
                         </StackPanel>
                     </Button>
-                    <Button Style="{StaticResource BilboAction}" Tag="edit" Click="Cmd_Click">
+                    <Button Style="{StaticResource BilboKey}" Tag="view" Click="Cmd_Click" ToolTip="Open in the viewer (F3)" Grid.Column="1">
                         <StackPanel Orientation="Horizontal">
-                            <TextBlock Style="{StaticResource Glyph}" Text="&#xE70F;" />
-                            <TextBlock Text="Edit" Margin="8,0,0,0" VerticalAlignment="Center" />
-                            <Border Style="{StaticResource Kbd}"><TextBlock Style="{StaticResource KbdText}" Text="F4" /></Border>
+                            <Border Style="{StaticResource KeyCap}"><TextBlock Style="{StaticResource KeyCapText}" Text="F3" /></Border>
+                            <TextBlock Text="View" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
                         </StackPanel>
                     </Button>
-                    <Border Width="1" Height="28" Margin="4,0,12,0" Background="{DynamicResource BilboStroke}" />
-                    <Button Style="{StaticResource BilboPrimary}" Tag="copy" Click="Cmd_Click">
+                    <Button Style="{StaticResource BilboKey}" Tag="edit" Click="Cmd_Click" ToolTip="Open in your editor (F4)" Grid.Column="2">
                         <StackPanel Orientation="Horizontal">
-                            <TextBlock Style="{StaticResource Glyph}" Text="&#xE8C8;" />
-                            <TextBlock x:Name="CopyLabel" Text="Copy" Margin="8,0,0,0" VerticalAlignment="Center" MaxWidth="260" TextTrimming="CharacterEllipsis" />
-                            <Border Style="{StaticResource Kbd}" Background="{DynamicResource BilboOnAccentKbd}">
-                                <TextBlock Style="{StaticResource KbdText}" Text="F5" Foreground="{DynamicResource BilboOnAccent}" />
-                            </Border>
+                            <Border Style="{StaticResource KeyCap}"><TextBlock Style="{StaticResource KeyCapText}" Text="F4" /></Border>
+                            <TextBlock Text="Edit" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
                         </StackPanel>
                     </Button>
-                    <Button Style="{StaticResource BilboAction}" Tag="move" Click="Cmd_Click">
+                    <Button Style="{StaticResource BilboKeyPrimary}" Tag="copy" Click="Cmd_Click" ToolTip="Copy to the other panel (F5)" x:Name="CopyButton" Grid.Column="3">
                         <StackPanel Orientation="Horizontal">
-                            <TextBlock Style="{StaticResource Glyph}" Text="&#xE8DE;" />
-                            <TextBlock x:Name="MoveLabel" Text="Move" Margin="8,0,0,0" VerticalAlignment="Center" MaxWidth="240" TextTrimming="CharacterEllipsis" />
-                            <Border Style="{StaticResource Kbd}"><TextBlock Style="{StaticResource KbdText}" Text="F6" /></Border>
+                            <Border Style="{StaticResource KeyCap}"><TextBlock Style="{StaticResource KeyCapText}" Text="F5" /></Border>
+                            <TextBlock x:Name="CopyLabel" Text="Copy" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
                         </StackPanel>
                     </Button>
-                    <Border Width="1" Height="28" Margin="4,0,12,0" Background="{DynamicResource BilboStroke}" />
-                    <Button Style="{StaticResource BilboAction}" Tag="mkdir" Click="Cmd_Click">
+                    <Button Style="{StaticResource BilboKey}" Tag="move" Click="Cmd_Click" ToolTip="Move to the other panel (F6)" x:Name="MoveButton" Grid.Column="4">
                         <StackPanel Orientation="Horizontal">
-                            <TextBlock Style="{StaticResource Glyph}" Text="&#xE8F4;" />
-                            <TextBlock Text="New folder" Margin="8,0,0,0" VerticalAlignment="Center" />
-                            <Border Style="{StaticResource Kbd}"><TextBlock Style="{StaticResource KbdText}" Text="F7" /></Border>
+                            <Border Style="{StaticResource KeyCap}"><TextBlock Style="{StaticResource KeyCapText}" Text="F6" /></Border>
+                            <TextBlock x:Name="MoveLabel" Text="Move" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
                         </StackPanel>
                     </Button>
-                    <Button Style="{StaticResource BilboAction}" Tag="delete" Click="Cmd_Click">
+                    <Button Style="{StaticResource BilboKey}" Tag="mkdir" Click="Cmd_Click" ToolTip="Create a folder here (F7)" Grid.Column="5">
                         <StackPanel Orientation="Horizontal">
-                            <TextBlock Style="{StaticResource Glyph}" Text="&#xE74D;" />
-                            <TextBlock x:Name="DeleteLabel" Text="Delete" Margin="8,0,0,0" VerticalAlignment="Center" />
-                            <Border Style="{StaticResource Kbd}"><TextBlock Style="{StaticResource KbdText}" Text="F8" /></Border>
+                            <Border Style="{StaticResource KeyCap}"><TextBlock Style="{StaticResource KeyCapText}" Text="F7" /></Border>
+                            <TextBlock Text="New folder" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
                         </StackPanel>
                     </Button>
-                </StackPanel>
-
-                <!-- Command line -->
-                <Border Grid.Column="1" Height="44" CornerRadius="6" Padding="12,0" Margin="4,0,0,0"
-                        Background="{DynamicResource BilboField}" BorderBrush="{DynamicResource BilboStroke}" BorderThickness="1">
-                    <DockPanel>
-                        <TextBlock DockPanel.Dock="Left" Style="{StaticResource Glyph}" Text="&#xE756;" Foreground="{DynamicResource BilboMuted}" />
-                        <TextBlock x:Name="PromptText" DockPanel.Dock="Left" Margin="10,0,8,0" MaxWidth="320" VerticalAlignment="Center"
-                                   FontFamily="{StaticResource MonoFont}" FontSize="12" TextTrimming="CharacterEllipsis"
-                                   Foreground="{DynamicResource BilboMuted}" />
-                        <Grid>
-                            <TextBox x:Name="CommandBox" Style="{StaticResource BareTextBox}" FontFamily="{StaticResource MonoFont}" FontSize="13"
-                                     KeyDown="CommandBox_KeyDown"
-                                     ToolTip="Runs in the active folder (cmd /k). 'cd path' navigates the active panel." />
-                            <TextBlock Style="{StaticResource HintText}" Tag="{Binding Text, ElementName=CommandBox}"
-                                       Text="Type a command — F9 opens a terminal" FontSize="13" />
-                        </Grid>
-                    </DockPanel>
-                </Border>
-            </Grid>
+                    <Button Style="{StaticResource BilboKeyDanger}" Tag="delete" Click="Cmd_Click" ToolTip="Move to the Recycle Bin (F8)" x:Name="DeleteButton" Grid.Column="6">
+                        <StackPanel Orientation="Horizontal">
+                            <Border Style="{StaticResource KeyCap}"><TextBlock Style="{StaticResource KeyCapText}" Text="F8" /></Border>
+                            <TextBlock x:Name="DeleteLabel" Text="Delete" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                        </StackPanel>
+                    </Button>
+                    <Button Style="{StaticResource BilboKey}" Tag="link" Click="Cmd_Click" ToolTip="Create a link in the other panel (Ctrl+Shift+L)" x:Name="LinkButton" Grid.Column="7">
+                        <StackPanel Orientation="Horizontal">
+                            <Border Style="{StaticResource KeyCap}"><TextBlock Style="{StaticResource KeyCapText}" Text="Ctrl+Shift+L" /></Border>
+                            <TextBlock Text="Link" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                        </StackPanel>
+                    </Button>
+                </Grid>
+            </DockPanel>
         </Border>
 
         <!-- Body: places + two panels -->

@@ -42,6 +42,12 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
+        foreach (var (mode, label) in ThemeService.Choices)
+        {
+            var item = new MenuItem { Header = label, IsCheckable = true, Tag = "theme:" + mode };
+            item.Click += Cmd_Click;
+            ThemeMenu.Items.Add(item);
+        }
         active = LeftPanel;
         session = new SessionSaver(CapturePanels, () => SettingsStore.Save(settings), TimeSpan.FromSeconds(2));
 
@@ -179,9 +185,11 @@ public partial class MainWindow : Window
         if (active.ActiveTab == null || Other.ActiveTab == null) return;
         int n = active.GetTargets().Count;
         string target = Other.ActiveTab.Title;
-        CopyLabel.Text = (n > 1 ? $"Copy {n} items to " : "Copy to ") + target;
-        MoveLabel.Text = (n > 1 ? $"Move {n} items to " : "Move to ") + target;
-        DeleteLabel.Text = n > 1 ? $"Delete {n} items" : "Delete";
+        CopyLabel.Text = (n > 1 ? $"Copy {n} → " : "Copy → ") + target;
+        MoveLabel.Text = (n > 1 ? $"Move {n} → " : "Move → ") + target;
+        DeleteLabel.Text = n > 1 ? $"Delete {n}" : "Delete";
+        CopyButton.IsEnabled = MoveButton.IsEnabled = DeleteButton.IsEnabled = LinkButton.IsEnabled = n > 0;
+        SelectionText.Text = n > 1 ? $"{n} selected" : "";
         PromptText.Text = active.CurrentPath + ">";
         Places.SetCurrent(active.CurrentPath);
     }
@@ -190,7 +198,7 @@ public partial class MainWindow : Window
     {
         bool dark = ThemeService.IsDark;
         ThemeButton.Content = dark ? "\uE706" : "\uE708";
-        ThemeButton.ToolTip = dark ? "Switch to light theme" : "Switch to dark theme";
+        ThemeButton.ToolTip = dark ? "Switch to the light theme" : "Switch to the dark theme";
 
         HiddenButton.ToolTip = settings.ShowHidden ? "Hide hidden files (Ctrl+H)" : "Show hidden files (Ctrl+H)";
         if (settings.ShowHidden) HiddenButton.SetResourceReference(BackgroundProperty, "BilboSegmentOn");
@@ -256,9 +264,7 @@ public partial class MainWindow : Window
         CompactMenuItem.IsChecked = settings.CompactRows;
         FlatMenuItem.IsChecked = active.ActiveTab.FlatView;
         SpaceMenuItem.IsChecked = active.ActiveTab.SpaceMap;
-        ThemeSystemItem.IsChecked = ThemeService.Mode == "System";
-        ThemeLightItem.IsChecked = ThemeService.Mode == "Light";
-        ThemeDarkItem.IsChecked = ThemeService.Mode == "Dark";
+        foreach (MenuItem item in ThemeMenu.Items) item.IsChecked = (string)item.Tag == "theme:" + ThemeService.Mode;
     }
 
     #endregion
@@ -433,7 +439,7 @@ public partial class MainWindow : Window
         menu.SetResourceReference(FontFamilyProperty, "UiFont"); // else it inherits the button's icon font: no letters, just boxes
 
         var theme = new MenuItem { Header = "Theme" };
-        foreach (var (label, mode) in new[] { ("Follow Windows", "System"), ("Light", "Light"), ("Dark", "Dark") })
+        foreach (var (mode, label) in ThemeService.Choices)
         {
             var item = new MenuItem { Header = label, IsCheckable = true, IsChecked = ThemeService.Mode == mode };
             item.Click += (_, _) => SetTheme(mode);

@@ -204,11 +204,11 @@
         </DataTemplate>
     </UserControl.Resources>
 
-    <Border x:Name="Frame" CornerRadius="8" BorderThickness="1"
+    <Border x:Name="Frame" CornerRadius="12" BorderThickness="1"
             Background="{DynamicResource BilboPanel}" BorderBrush="{DynamicResource BilboStroke}">
         <DockPanel>
             <!-- Tabs: always visible -->
-            <Border DockPanel.Dock="Top" Height="42" CornerRadius="7,7,0,0"
+            <Border DockPanel.Dock="Top" Height="42" CornerRadius="11,11,0,0"
                     Background="{DynamicResource BilboChrome2}" BorderBrush="{DynamicResource BilboStrokeSoft}" BorderThickness="0,0,0,1">
                 <ScrollViewer HorizontalScrollBarVisibility="Hidden" VerticalScrollBarVisibility="Disabled" Padding="6,0">
                     <StackPanel Orientation="Horizontal" VerticalAlignment="Bottom">

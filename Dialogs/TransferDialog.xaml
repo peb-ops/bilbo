@@ -60,7 +60,7 @@
                 <StackPanel Orientation="Horizontal">
                     <TextBlock x:Name="OkText" VerticalAlignment="Center" />
                     <Border Style="{StaticResource Kbd}" Background="{DynamicResource BilboOnAccentKbd}">
-                        <TextBlock Style="{StaticResource KbdText}" Text="Enter" Foreground="{DynamicResource BilboOnAccent}" />
+                        <TextBlock Style="{StaticResource KbdText}" Text="Enter" Foreground="{DynamicResource BilboAccentInk}" />
                     </Border>
                 </StackPanel>
             </Button>

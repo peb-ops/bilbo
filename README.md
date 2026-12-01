@@ -1,6 +1,9 @@
 # Bilbo
 
 A dual-pane file manager for Windows 11, in the spirit of Total Commander / FreeCommander.
+
+**[⬇ Download the latest Bilbo.exe](https://github.com/peb-ops/bilbo/releases/latest/download/Bilbo.exe)**
+(Windows 11 x64, nothing to install) · [all releases](https://github.com/peb-ops/bilbo/releases)
 WPF on .NET 10, Fluent theme (follows the Windows light/dark setting).
 
 ## Build & run

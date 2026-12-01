@@ -1,23 +1,13 @@
-# Generates Assets\Bilbo.ico: the two-pane mark (filled pane + outlined pane) in coral,
+# Generates Assets\Bilbo.ico: the round door split in two halves (solid + soft) in green,
 # at 16-256 px, PNG-compressed ICO entries. Run from the repo root:
 #   powershell -ExecutionPolicy Bypass -File tools\make-icon.ps1
 param([string]$Out = (Join-Path $PSScriptRoot '..\Assets\Bilbo.ico'))
 
 Add-Type -AssemblyName System.Drawing
 
-$coral = [System.Drawing.Color]::FromArgb(255, 0xF4, 0x84, 0x5F)
+$green = [System.Drawing.Color]::FromArgb(255, 0x4F, 0x8A, 0x6B)
+$greenSoft = [System.Drawing.Color]::FromArgb(115, 0x4F, 0x8A, 0x6B)   # 45% opacity
 $sizes = 16, 20, 24, 32, 40, 48, 64, 256
-
-function New-RoundedRect([float]$x, [float]$y, [float]$w, [float]$h, [float]$r) {
-    $p = New-Object System.Drawing.Drawing2D.GraphicsPath
-    $d = 2 * $r
-    $p.AddArc($x, $y, $d, $d, 180, 90)
-    $p.AddArc($x + $w - $d, $y, $d, $d, 270, 90)
-    $p.AddArc($x + $w - $d, $y + $h - $d, $d, $d, 0, 90)
-    $p.AddArc($x, $y + $h - $d, $d, $d, 90, 90)
-    $p.CloseFigure()
-    return $p
-}
 
 function New-IconPng([int]$size) {
     $bmp = New-Object System.Drawing.Bitmap $size, $size, ([System.Drawing.Imaging.PixelFormat]::Format32bppArgb)
@@ -26,15 +16,21 @@ function New-IconPng([int]$size) {
     $g.PixelOffsetMode = [System.Drawing.Drawing2D.PixelOffsetMode]::HighQuality
     $g.Clear([System.Drawing.Color]::Transparent)
 
-    $s = $size / 20.0                      # artwork is drawn on a 20x20 grid
-    $stroke = [Math]::Max(1.25, 1.6 * $s)
+    $s = $size / 64.0                      # artwork is drawn on a 64x64 grid
+    $door = New-Object System.Drawing.RectangleF (6 * $s), (6 * $s), (52 * $s), (52 * $s)
 
-    $left = New-RoundedRect (1.5 * $s) (3 * $s) (7.5 * $s) (14 * $s) (2 * $s)
-    $g.FillPath((New-Object System.Drawing.SolidBrush $coral), $left)
+    # left half: solid (the active panel)
+    $g.SetClip((New-Object System.Drawing.RectangleF 0, 0, (30.5 * $s), $size))
+    $g.FillEllipse((New-Object System.Drawing.SolidBrush $green), $door)
+    # right half: soft (the other panel), split from the left by a small gap
+    $g.SetClip((New-Object System.Drawing.RectangleF (33.5 * $s), 0, $size, $size))
+    $g.FillEllipse((New-Object System.Drawing.SolidBrush $greenSoft), $door)
+    $g.ResetClip()
 
-    $inset = $stroke / 2
-    $right = New-RoundedRect (11 * $s + $inset) (3 * $s + $inset) (7.5 * $s - $stroke) (14 * $s - $stroke) ([Math]::Max(0.5, 2 * $s - $inset))
-    $g.DrawPath((New-Object System.Drawing.Pen $coral, $stroke), $right)
+    # a knob on each half
+    $white = New-Object System.Drawing.SolidBrush ([System.Drawing.Color]::White)
+    $r = 3 * $s
+    foreach ($cx in 25, 39) { $g.FillEllipse($white, ($cx * $s - $r), (34 * $s - $r), (2 * $r), (2 * $r)) }
 
     $g.Dispose()
     $ms = New-Object System.IO.MemoryStream

@@ -291,6 +291,7 @@ public partial class MainWindow : Window
             (Key.F4, Shift) => "newfile",
             (Key.F5, None) => "copy",
             (Key.F6, None) => "move",
+            (Key.L, Ctrl | Shift) => "link",
             (Key.F7, None) => "mkdir",
             (Key.F7, Alt) => "find",
             (Key.F8, None) => "delete",
@@ -350,6 +351,7 @@ public partial class MainWindow : Window
                 case "edit": Edit(); break;
                 case "copy": await CopyMoveAsync(move: false); break;
                 case "move": await CopyMoveAsync(move: true); break;
+                case "link": await CreateLinksAsync(); break;
                 case "rename": await RenameAsync(); break;
                 case "batchrename": await BatchRenameAsync(); break;
                 case "undo": await UndoAsync(); break;
@@ -591,13 +593,13 @@ public partial class MainWindow : Window
         {
             if (undo.Last is not { } entry)
             {
-                MessageBox.Show(this, "There are no renames or moves to undo.\n\nCopies, deletions and new files or folders aren't covered.",
+                MessageBox.Show(this, "There are no renames, moves or new links to undo.\n\nCopies, deletions and new files or folders aren't covered.",
                     "Undo", MessageBoxButton.OK, MessageBoxImage.Information);
                 return;
             }
             if (entry.Blocked != null)
             {
-                string what = entry.Kind == UndoKind.Move ? "move" : "rename";
+                string what = entry.Kind switch { UndoKind.Move => "move", UndoKind.Link => "link creation", _ => "rename" };
                 ShowError($"The last {what} can't be undone, so nothing was changed.\n\n{entry.Blocked}");
                 return;
             }
@@ -670,6 +672,56 @@ public partial class MainWindow : Window
         if (markLeft.Count + markRight.Count == 0)
             MessageBox.Show(this, "The two folders match: same names, sizes and dates.", "Compare folders",
                 MessageBoxButton.OK, MessageBoxImage.Information);
+    }
+
+    /// <summary>
+    /// Ctrl+Shift+L: a link to each selected item, in the other panel's folder. Local folders get junctions,
+    /// files and network folders symbolic links. Taken names are asked about; never overwritten.
+    /// </summary>
+    async Task CreateLinksAsync()
+    {
+        var items = active.GetTargets();
+        if (items.Count == 0) return;
+        var folder = Other.CurrentPath;
+        var targets = items.Select(i => i.FullPath).ToList();
+
+        var taken = await Task.Run(() => targets.Where(t => Undo.Exists(Links.LinkPath(t, folder, renameIfTaken: false))).ToList());
+        bool rename = true;
+        if (taken.Count > 0)
+        {
+            var answer = MessageBox.Show(this,
+                $"These names already exist in {folder}:\n\n{Lines(taken.Select(t => Path.GetFileName(t.TrimEnd('\\'))).ToList())}\n\n" +
+                "Yes: create those links as \"name - Link\".\nNo: skip them.",
+                "Create links", MessageBoxButton.YesNoCancel, MessageBoxImage.Question);
+            if (answer == MessageBoxResult.Cancel) return;
+            rename = answer == MessageBoxResult.Yes;
+            if (!rename) targets = targets.Except(taken).ToList();
+            if (targets.Count == 0) return;
+        }
+
+        var (made, errors, noRights) = await Task.Run(() =>
+        {
+            var made = new List<(string From, string To)>();
+            var errors = new List<string>();
+            bool noRights = false;
+            foreach (var target in targets)
+            {
+                var link = Links.LinkPath(target, folder, rename);
+                try { Links.Create(link, target); made.Add((target, link)); }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    bool rights = ex.Message == Links.NoRightsMessage;
+                    noRights |= rights;
+                    errors.Add(rights ? $"{Path.GetFileName(target)}: not allowed to create a symbolic link" : ex.Message);
+                }
+            }
+            return (made, errors, noRights);
+        });
+
+        undo.Add(UndoEntry.Create(UndoKind.Link, made));
+        await Other.ReloadAsync(made.Count > 0 ? Path.GetFileName(made[0].To) : null);
+        if (errors.Count > 0)
+            ShowError($"Created {made.Count} of {targets.Count} links.\n\n{Lines(errors)}" + (noRights ? $"\n\n{Links.NoRightsMessage}" : ""));
     }
 
     async Task NewFolderAsync()

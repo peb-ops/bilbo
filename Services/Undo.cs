@@ -54,9 +54,10 @@ public readonly record struct ItemIdentity(bool IsDirectory, uint Volume, ulong 
     static extern bool GetFileInformationByHandle(SafeFileHandle handle, out FileInformation info);
 }
 
-public enum UndoKind { Rename, BatchRename, Move }
+public enum UndoKind { Rename, BatchRename, Move, Link }
 
-/// <summary>One item that went from <paramref name="From"/> to <paramref name="To"/>, and what it was when it got there.</summary>
+/// <summary>One item that went from <paramref name="From"/> to <paramref name="To"/>, and what it was when it got there.
+/// For <see cref="UndoKind.Link"/>: the link created at <paramref name="To"/> pointing to <paramref name="From"/>.</summary>
 public sealed record UndoItem(string From, string To, ItemIdentity Identity);
 
 /// <summary>One rename, batch rename or move. If <paramref name="Blocked"/> is set, it can't be undone and says why.</summary>
@@ -83,6 +84,8 @@ public sealed record UndoEntry(UndoKind Kind, IReadOnlyList<UndoItem> Items, str
             if (Kind == UndoKind.Rename)
                 return $"Rename \"{Path.GetFileName(Items[0].To)}\" back to \"{Path.GetFileName(Items[0].From)}\"?\n\n{Path.GetDirectoryName(Items[0].From)}";
             string what = Items.Count == 1 ? $"\"{Path.GetFileName(Items[0].To)}\"" : $"{Items.Count} items";
+            if (Kind == UndoKind.Link)
+                return $"Remove the {(Items.Count == 1 ? "link" : "links")} {what}?\n\nOnly the links are removed; what they point to isn't touched.";
             if (Kind == UndoKind.BatchRename) return $"Undo the batch rename of {what}?";
             var folders = Items.Select(i => Path.GetDirectoryName(i.From) ?? "").Distinct(StringComparer.OrdinalIgnoreCase).ToList();
             return folders.Count == 1 ? $"Move {what} back to this folder?\n\n{folders[0]}" : $"Move {what} back to their original folders?";
@@ -164,6 +167,12 @@ public static class Undo
         var problems = new List<string>();
         foreach (var item in entry.Items)
         {
+            if (entry.Kind == UndoKind.Link)
+            {
+                if (ItemIdentity.Read(item.To) is not { } link) problems.Add($"Missing or not accessible: {item.To}");
+                else if (!link.SameItem(item.Identity) || !Links.IsLink(item.To)) problems.Add($"No longer the link Bilbo made: {item.To}");
+                continue;
+            }
             var parent = Path.GetDirectoryName(item.From);
             if (ItemIdentity.Read(item.To) is not { } now) problems.Add($"Missing or not accessible: {item.To}");
             else if (!now.SameItem(item.Identity)) problems.Add($"Now a different item: {item.To}");
@@ -175,8 +184,27 @@ public static class Undo
     }
 
     /// <summary>Puts the items back. Call <see cref="Check"/> right before.</summary>
-    public static Task<UndoResult> RunAsync(UndoEntry entry, IntPtr hwnd) =>
-        entry.Kind == UndoKind.Move ? MoveBackAsync(entry, hwnd) : Task.Run(() => RenameBack(entry));
+    public static Task<UndoResult> RunAsync(UndoEntry entry, IntPtr hwnd) => entry.Kind switch
+    {
+        UndoKind.Move => MoveBackAsync(entry, hwnd),
+        UndoKind.Link => Task.Run(() => RemoveLinks(entry)),
+        _ => Task.Run(() => RenameBack(entry)),
+    };
+
+    static UndoResult RemoveLinks(UndoEntry entry)
+    {
+        var result = new UndoResult();
+        foreach (var item in entry.Items)
+        {
+            try { Links.Remove(item.To); result.PutBack.Add(item); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                result.Error ??= ex.Message;
+                result.Remaining.Add(item);
+            }
+        }
+        return result;
+    }
 
     static UndoResult RenameBack(UndoEntry entry)
     {

@@ -24,12 +24,13 @@
                 </Grid.ColumnDefinitions>
                 <Menu Background="Transparent" VerticalAlignment="Center" FontSize="13">
                     <MenuItem Header="_Files">
-                        <MenuItem Header="_Undo rename or move" InputGestureText="Ctrl+Z" Tag="undo" Click="Cmd_Click" />
+                        <MenuItem Header="_Undo rename, move or link" InputGestureText="Ctrl+Z" Tag="undo" Click="Cmd_Click" />
                         <Separator />
                         <MenuItem Header="_View" InputGestureText="F3" Tag="view" Click="Cmd_Click" />
                         <MenuItem Header="_Edit" InputGestureText="F4" Tag="edit" Click="Cmd_Click" />
                         <MenuItem Header="_Copy…" InputGestureText="F5" Tag="copy" Click="Cmd_Click" />
                         <MenuItem Header="_Move…" InputGestureText="F6" Tag="move" Click="Cmd_Click" />
+                        <MenuItem Header="Create _link in other panel" InputGestureText="Ctrl+Shift+L" Tag="link" Click="Cmd_Click" />
                         <MenuItem Header="_Rename…" InputGestureText="F2" Tag="rename" Click="Cmd_Click" />
                         <MenuItem Header="_Batch rename…" InputGestureText="Ctrl+M" Tag="batchrename" Click="Cmd_Click" />
                         <MenuItem Header="New _folder…" InputGestureText="F7" Tag="mkdir" Click="Cmd_Click" />

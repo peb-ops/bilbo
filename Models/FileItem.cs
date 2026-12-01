@@ -36,6 +36,9 @@ public sealed class FileItem : INotifyPropertyChanged
     /// <summary>Friendly type from the shell, e.g. "PDF Document", "File folder".</summary>
     public string TypeName { get; init; } = "";
 
+    /// <summary>Where a junction or symbolic link points; null for anything else.</summary>
+    public string? LinkTarget { get; init; }
+
     /// <summary>Bytes. -1 for folders whose size has not been calculated.</summary>
     public long Size
     {
@@ -96,7 +99,8 @@ public sealed class FileItem : INotifyPropertyChanged
     }
 
     public string ToolTipText => IsParent ? "Parent folder" :
-        $"{Name}\n{TypeName}\nModified {Modified:yyyy-MM-dd HH:mm:ss}" + (Size >= 0 ? $"\n{Format.Size(Size)}" : "");
+        $"{Name}\n{TypeName}\nModified {Modified:yyyy-MM-dd HH:mm:ss}" + (Size >= 0 ? $"\n{Format.Size(Size)}" : "")
+        + (LinkTarget != null ? $"\nPoints to {LinkTarget}" : "");
 
     public bool IsHidden => !IsParent && (Attributes & (FileAttributes.Hidden | FileAttributes.System)) != 0;
 
@@ -129,6 +133,9 @@ public sealed class FileItem : INotifyPropertyChanged
     {
         bool dir = fsi is DirectoryInfo;
         var attrs = fsi.Attributes;
+        string? linkTarget = null;
+        if (attrs.HasFlag(FileAttributes.ReparsePoint)) // also set on cloud placeholders, which have no link target
+            try { linkTarget = fsi.LinkTarget; } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
         return new FileItem
         {
             Name = fsi.Name,
@@ -138,7 +145,9 @@ public sealed class FileItem : INotifyPropertyChanged
             Attributes = attrs,
             Size = dir ? -1 : ((FileInfo)fsi).Length,
             Icon = ShellIcons.Get(fsi.FullName, dir, attrs),
-            TypeName = ShellIcons.GetTypeName(fsi.FullName, dir),
+            TypeName = linkTarget == null ? ShellIcons.GetTypeName(fsi.FullName, dir)
+                     : dir ? "Link to folder" : "Link to file",
+            LinkTarget = linkTarget,
         };
     }
 

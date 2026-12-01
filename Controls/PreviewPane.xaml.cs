@@ -50,6 +50,7 @@ public partial class PreviewPane : UserControl
         TypeText.Text = item.TypeName;
 
         AddDetail("Location", item.Folder);
+        if (item.LinkTarget != null) AddDetail("Points to", item.LinkTarget);
         AddDetail("Modified", item.Modified.ToString("f"));
         try { AddDetail("Created", (item.IsDirectory ? Directory.GetCreationTime(item.FullPath) : File.GetCreationTime(item.FullPath)).ToString("f")); }
         catch { /* not readable */ }

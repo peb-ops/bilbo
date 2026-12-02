@@ -1,4 +1,4 @@
-using System.Collections;
+﻿using System.Collections;
 using System.ComponentModel;
 using System.Runtime.InteropServices;
 
@@ -13,10 +13,28 @@ public sealed class FileComparer(string member, ListSortDirection direction, boo
     [DllImport("shlwapi.dll", CharSet = CharSet.Unicode)]
     internal static extern int StrCmpLogicalW(string a, string b);
 
+    bool useRanks = true;
+
+    public bool Sorts(string m, ListSortDirection d, bool f) => member == m && direction == d && foldersFirst == f;
+
+    /// <summary>
+    /// Sorts <paramref name="items"/> (off the UI thread) and stamps each with its position, so the view's own sort
+    /// of the same items only compares numbers. Ranks hold until <see cref="ForgetRanks"/>.
+    /// </summary>
+    public void Rank(List<FileItem> items)
+    {
+        items.Sort(Compare);
+        for (int i = 0; i < items.Count; i++) { items[i].SortRank = i; items[i].RankedBy = this; }
+    }
+
+    /// <summary>Sizes and dates can change after loading: from now on compare the fields themselves.</summary>
+    public void ForgetRanks() => useRanks = false;
+
     public int Compare(object? x, object? y)
     {
         var a = (FileItem)x!;
         var b = (FileItem)y!;
+        if (useRanks && a.RankedBy == this && b.RankedBy == this) return a.SortRank.CompareTo(b.SortRank);
 
         if (a.IsParent) return b.IsParent ? 0 : -1;
         if (b.IsParent) return 1;

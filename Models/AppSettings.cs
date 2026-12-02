@@ -1,4 +1,4 @@
-namespace Bilbo.Models;
+﻿namespace Bilbo.Models;
 
 /// <summary>Persisted to %APPDATA%\Bilbo\settings.json.</summary>
 public sealed class AppSettings
@@ -12,6 +12,10 @@ public sealed class AppSettings
 
     public PanelSettings LeftPanel { get; set; } = new();
     public PanelSettings RightPanel { get; set; } = new();
+    /// <summary>Folders sorted by something other than name (A to Z), most recent last. See <see cref="Models.FolderSorts"/>.</summary>
+    public List<FolderSort> FolderSorts { get; set; } = new();
+    /// <summary>Folders opened in either panel, most recent first. See <see cref="Models.RecentFolders"/>.</summary>
+    public List<string> RecentFolders { get; set; } = new();
     public int ActivePanel { get; set; }
 
     public bool ShowHidden { get; set; }
@@ -41,6 +45,6 @@ public sealed class PanelSettings
 {
     public List<string> Tabs { get; set; } = new();
     public int ActiveTab { get; set; }
-    public string SortMember { get; set; } = "Name";
-    public bool SortDescending { get; set; }
+    /// <summary>Indexes (in <see cref="Tabs"/>) of locked tabs.</summary>
+    public List<int> LockedTabs { get; set; } = new();
 }

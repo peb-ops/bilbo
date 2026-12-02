@@ -1,4 +1,4 @@
-using System.ComponentModel;
+﻿using System.ComponentModel;
 using System.IO;
 using System.Runtime.CompilerServices;
 using System.Windows.Media;
@@ -14,6 +14,10 @@ public sealed class FileItem : INotifyPropertyChanged
     bool calculating, isCursor, isMarked;
     DateTime modified;
     FileAttributes attributes;
+
+    /// <summary>Position from <see cref="FileComparer.Rank"/>; only meaningful while <see cref="RankedBy"/> is that comparer.</summary>
+    internal int SortRank;
+    internal FileComparer? RankedBy;
 
     public required string Name { get; init; }
     public required string FullPath { get; init; }

@@ -1,4 +1,4 @@
-using System.Collections.Specialized;
+﻿using System.Collections.Specialized;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
@@ -157,8 +157,19 @@ public static class ShellOps
     static List<Work> WorkFor(IEnumerable<string> sources, string? folder = null, string? newName = null) =>
         sources.Select(s => new Work(s, folder, newName)).ToList();
 
+    /// <summary>Copies and moves wait here for the ones started before them.</summary>
+    public static TransferQueue Transfers { get; } = new();
+
+    static string Describe(string verb, IReadOnlyList<string> sources, string destination) =>
+        $"{verb} {(sources.Count == 1 ? Path.GetFileName(sources[0].TrimEnd('\\', '/')) : $"{sources.Count} items")} to {destination}";
+
+    /// <summary>Queued behind earlier copies and moves (see <see cref="Transfers"/>).</summary>
     public static Task<bool> CopyAsync(IReadOnlyList<string> sources, string destination, IntPtr hwnd,
-        ConflictMode mode = ConflictMode.Ask)
+        ConflictMode mode = ConflictMode.Ask) =>
+        sources.Count == 0 ? Task.FromResult(true)
+            : Transfers.RunAsync(Describe("Copy", sources, destination), () => CopyNowAsync(sources, destination, hwnd, mode));
+
+    static Task<bool> CopyNowAsync(IReadOnlyList<string> sources, string destination, IntPtr hwnd, ConflictMode mode)
     {
         var (folder, newName) = SplitDestination(sources, destination);
         sources = WithoutExisting(sources, folder, newName, mode);
@@ -170,9 +181,15 @@ public static class ShellOps
         return RunAsync(Op.Copy, WorkFor(sources, folder, newName), flags, hwnd);
     }
 
+    /// <summary>Queued behind earlier copies and moves (see <see cref="Transfers"/>).</summary>
     /// <param name="undo">Where to record what was moved, even if the move fails or is cancelled partway.</param>
-    public static async Task<bool> MoveAsync(IReadOnlyList<string> sources, string destination, IntPtr hwnd,
-        ConflictMode mode = ConflictMode.Ask, UndoHistory? undo = null)
+    public static Task<bool> MoveAsync(IReadOnlyList<string> sources, string destination, IntPtr hwnd,
+        ConflictMode mode = ConflictMode.Ask, UndoHistory? undo = null) =>
+        sources.Count == 0 ? Task.FromResult(true)
+            : Transfers.RunAsync(Describe("Move", sources, destination), () => MoveNowAsync(sources, destination, hwnd, mode, undo));
+
+    static async Task<bool> MoveNowAsync(IReadOnlyList<string> sources, string destination, IntPtr hwnd,
+        ConflictMode mode, UndoHistory? undo)
     {
         var (folder, newName) = SplitDestination(sources, destination);
         sources = WithoutExisting(sources, folder, newName, mode);

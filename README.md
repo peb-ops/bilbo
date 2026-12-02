@@ -16,7 +16,8 @@ key, and keep your favorite places one click away.
   a selection stay faded until you select something, and Copy tells you where the files will go.
 - **Your places on the left.** Favorites sit at the top of the sidebar, and the folder tree below follows wherever
   you are. Drag files onto any folder in the tree to copy or move them there.
-- **Tabs in each panel**, like a web browser. Closed one by mistake? Ctrl+Shift+T brings it back.
+- **Tabs in each panel**, like a web browser. Drag them to reorder, or onto the other panel. Lock a tab (right-click)
+  to keep it on its folder. Closed one by mistake? Ctrl+Shift+T brings it back.
 - **Undo** renames and moves with Ctrl+Z.
 - **Themes** to suit your eyes: Light and Dark (the same colors as VS Code), plus Linen, Evergreen, Harbor, Sandstone
   and Lavender. Pick one under View → Theme.
@@ -25,7 +26,11 @@ key, and keep your favorite places one click away.
 
 ## More handy things
 
-- **Instant search** (Ctrl+K) finds files on all your drives as you type.
+- **Instant search** (Ctrl+K) finds files on all your drives as you type, and lists your recent folders.
+- **Select by pattern**: Num + selects matching files (`*.jpg;*.png`), Num − unselects, Num * inverts.
+- **Checksums** (Ctrl+Shift+H): SHA-256, SHA-1 and MD5; paste a hash to compare, or check a `.sha256` / `.md5` list.
+- **Each folder keeps its own sort**, so Downloads can stay newest-first while everything else is by name.
+- **Copies and moves queue up** and run one after another; a notification tells you when a long one finishes.
 - **Preview pane** (Ctrl+Q) shows pictures, text and file details without opening anything.
 - **Open several files at once**: select them and press Enter.
 - **Folder links** (Ctrl+Shift+L): make a folder appear in a second place without copying it.

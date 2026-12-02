@@ -1,4 +1,4 @@
-using System.Collections.ObjectModel;
+﻿using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.IO;
 using System.Runtime.CompilerServices;
@@ -20,7 +20,7 @@ public sealed class PanelTab : INotifyPropertyChanged
     public PanelTab(string initialPath)
     {
         folderPath = initialPath;
-        View = CreateView(Items);
+        View = CreateView(Items, NewComparer());
     }
 
     public ObservableCollection<FileItem> Items { get; private set; } = new();
@@ -41,7 +41,14 @@ public sealed class PanelTab : INotifyPropertyChanged
         }
     }
 
-    bool isCurrent, isHighlighted;
+    bool isCurrent, isHighlighted, isLocked;
+
+    /// <summary>A locked tab can't be closed and stays on its folder: opening another one opens a new tab.</summary>
+    public bool IsLocked
+    {
+        get => isLocked;
+        set { if (isLocked != value) { isLocked = value; OnChanged(); } }
+    }
 
     /// <summary>The tab shown in its panel.</summary>
     public bool IsCurrent
@@ -115,7 +122,7 @@ public sealed class PanelTab : INotifyPropertyChanged
             value ??= "";
             if (value == filter.Text) return;
             filter = new NameFilter(value);
-            View.Refresh();
+            View.Filter = filter.IsEmpty ? null : Matches; // refreshes; no filter at all is much faster on big lists
             OnChanged();
         }
     }
@@ -132,17 +139,24 @@ public sealed class PanelTab : INotifyPropertyChanged
     /// or <see cref="Superseded"/>. A flat scan reports its running file count and stops early, keeping what it
     /// found, when <paramref name="stopFlat"/> is cancelled.
     /// </summary>
-    public async Task<string?> LoadAsync(string dir, IProgress<int>? flatProgress = null, CancellationToken stopFlat = default)
+    /// <param name="folderSort">The new folder's own sort, applied together with its listing (the old one isn't re-sorted).</param>
+    public async Task<string?> LoadAsync(string dir, IProgress<int>? flatProgress = null, CancellationToken stopFlat = default,
+        (string Member, ListSortDirection Direction)? folderSort = null)
     {
         int version = ++loadVersion;
         bool hidden = ShowHidden, flat = flatView;
         long started = System.Diagnostics.Stopwatch.GetTimestamp();
+        var comparer = folderSort is { } fs && !spaceMap ? new FileComparer(fs.Member, fs.Direction) : NewComparer();
         List<FileItem> list;
         string? note = null;
         try
         {
-            if (flat) (list, note) = await Task.Run(() => EnumerateFlat(dir, hidden, flatProgress, stopFlat));
-            else list = await Task.Run(() => Enumerate(dir, hidden));
+            (list, note) = await Task.Run(() =>
+            {
+                var result = flat ? EnumerateFlat(dir, hidden, flatProgress, stopFlat) : (Enumerate(dir, hidden), null);
+                comparer.Rank(result.Item1); // the expensive comparisons happen here, off the UI thread
+                return result;
+            });
         }
         catch (Exception ex)
         {
@@ -151,13 +165,29 @@ public sealed class PanelTab : INotifyPropertyChanged
         if (version != loadVersion) return Superseded;
 
         // A fresh collection + view is far faster than mutating a sorted view item by item.
+        if (folderSort is { } sort)
+        {
+            if (spaceMap) sortBeforeSpaceMap = sort; // back to it when the space map closes
+            else (SortMember, SortDirection) = sort;
+        }
+        SetListing(list, dir, note, comparer);
+        Perf.Record(flat ? Perf.FlatScan : Perf.FolderLoad, Perf.Since(started)); // read + sort + view, not painting
+        return null;
+    }
+
+    /// <summary>
+    /// Shows a loaded listing. <paramref name="comparer"/> ranked <paramref name="list"/> off the UI thread, so sorting
+    /// the view here is cheap (unless the sort changed meanwhile).
+    /// </summary>
+    internal void SetListing(List<FileItem> list, string dir, string? note, FileComparer comparer)
+    {
         Items = new ObservableCollection<FileItem>(list);
-        View = CreateView(Items);
+        if (!comparer.Sorts(SortMember, SortDirection, !spaceMap)) comparer = NewComparer(); // sort changed while loading
+        View = CreateView(Items, comparer);
+        comparer.ForgetRanks();
         LoadNote = note;
         FolderPath = dir;
         OnChanged(nameof(View));
-        Perf.Record(flat ? Perf.FlatScan : Perf.FolderLoad, Perf.Since(started)); // read + sort + view, not painting
-        return null;
     }
 
     /// <summary>Drops the listing (and any load still running) but keeps history, filter, sort and view. Load again to show it.</summary>
@@ -165,7 +195,7 @@ public sealed class PanelTab : INotifyPropertyChanged
     {
         loadVersion++;
         Items = new ObservableCollection<FileItem>();
-        View = CreateView(Items);
+        View = CreateView(Items, NewComparer());
         LoadNote = null;
         OnChanged(nameof(View));
     }
@@ -177,11 +207,19 @@ public sealed class PanelTab : INotifyPropertyChanged
         if (History.Count > 30) History.RemoveRange(30, History.Count - 30);
     }
 
-    ListCollectionView CreateView(ObservableCollection<FileItem> items) => new(items)
+    internal FileComparer NewComparer() => new(SortMember, SortDirection, foldersFirst: !spaceMap);
+
+    /// <summary>A view with the given sort and the current filter, built in one pass (not one per property).</summary>
+    ListCollectionView CreateView(ObservableCollection<FileItem> items, FileComparer comparer)
     {
-        CustomSort = new FileComparer(SortMember, SortDirection, foldersFirst: !spaceMap),
-        Filter = Matches,
-    };
+        var view = new ListCollectionView(items);
+        using (view.DeferRefresh())
+        {
+            view.CustomSort = comparer;
+            view.Filter = filter.IsEmpty ? null : Matches;
+        }
+        return view;
+    }
 
     bool Matches(object o)
     {
@@ -346,12 +384,20 @@ public sealed class ClosedTabs<T>(int capacity) where T : class
     }
 }
 
-/// <summary>Which tabs the "close several" commands close. The tab itself always stays.</summary>
+/// <summary>Which tabs the "close several" commands close. The tab itself and locked tabs always stay.</summary>
 public static class TabRules
 {
-    public static List<T> Others<T>(IReadOnlyList<T> tabs, T tab) where T : class =>
-        tabs.Contains(tab) ? tabs.Where(t => !t.Equals(tab)).ToList() : [];
+    public static List<T> Others<T>(IReadOnlyList<T> tabs, T tab, Func<T, bool>? locked = null) where T : class =>
+        tabs.Contains(tab) ? tabs.Where(t => !t.Equals(tab) && locked?.Invoke(t) != true).ToList() : [];
 
-    public static List<T> ToTheRight<T>(IReadOnlyList<T> tabs, T tab) where T : class =>
-        tabs.SkipWhile(t => !t.Equals(tab)).Skip(1).ToList();
+    public static List<T> ToTheRight<T>(IReadOnlyList<T> tabs, T tab, Func<T, bool>? locked = null) where T : class =>
+        tabs.SkipWhile(t => !t.Equals(tab)).Skip(1).Where(t => locked?.Invoke(t) != true).ToList();
+
+    /// <summary>Where a dragged tab goes: the index of the first tab whose middle is right of <paramref name="x"/>.</summary>
+    public static int DropIndex(IReadOnlyList<(double Left, double Width)> tabs, double x)
+    {
+        for (int i = 0; i < tabs.Count; i++)
+            if (x < tabs[i].Left + tabs[i].Width / 2) return i;
+        return tabs.Count;
+    }
 }

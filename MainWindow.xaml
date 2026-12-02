@@ -1,4 +1,4 @@
-<Window x:Class="Bilbo.MainWindow"
+﻿<Window x:Class="Bilbo.MainWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:c="clr-namespace:Bilbo.Controls"
@@ -38,6 +38,11 @@
                         <Separator />
                         <MenuItem Header="_Delete" InputGestureText="F8 / Del" Tag="delete" Click="Cmd_Click" />
                         <MenuItem Header="Delete _permanently" InputGestureText="Shift+Del" Tag="deleteperm" Click="Cmd_Click" />
+                        <Separator />
+                        <MenuItem Header="C_hecksums…" InputGestureText="Ctrl+Shift+H" Tag="checksum" Click="Cmd_Click" />
+                        <MenuItem Header="_Select by pattern…" InputGestureText="Num +" Tag="selectmask" Click="Cmd_Click" />
+                        <MenuItem Header="U_nselect by pattern…" InputGestureText="Num −" Tag="unselectmask" Click="Cmd_Click" />
+                        <MenuItem Header="In_vert selection" InputGestureText="Num *" Tag="invertsel" Click="Cmd_Click" />
                         <Separator />
                         <MenuItem Header="Cop_y full path" InputGestureText="Ctrl+Shift+C" Tag="copypath" Click="Cmd_Click" />
                         <MenuItem Header="Propert_ies" InputGestureText="Alt+Enter" Tag="props" Click="Cmd_Click" />
@@ -100,8 +105,8 @@
                         </Border>
                         <Grid>
                             <TextBox x:Name="SearchBox" Style="{StaticResource BareTextBox}" FontSize="13"
-                                     PreviewKeyDown="SearchBox_PreviewKeyDown" TextChanged="SearchBox_TextChanged"
-                                     ToolTip="Type a name: instant results from all drives (Enter opens, Shift+Enter searches below the active folder). Or type a path to go there." />
+                                     PreviewKeyDown="SearchBox_PreviewKeyDown" TextChanged="SearchBox_TextChanged" GotKeyboardFocus="SearchBox_GotKeyboardFocus"
+                                     ToolTip="Empty: your recent folders. Type a name: recent folders and instant results from all drives (Enter opens, Shift+Enter searches below the active folder). Or type a path to go there." />
                             <TextBlock Style="{StaticResource HintText}" Tag="{Binding Text, ElementName=SearchBox}"
                                        Text="Search files, or type a path" FontSize="13" />
                         </Grid>
@@ -143,6 +148,9 @@
                 </Popup>
 
                 <StackPanel Grid.Column="3" Orientation="Horizontal">
+                    <Button x:Name="QueueButton" Style="{StaticResource BilboFlat}" Padding="10,4" Margin="0,0,6,0" FontSize="12"
+                            VerticalAlignment="Center" Visibility="Collapsed" Click="Queue_Click"
+                            ToolTip="Copies and moves run one at a time. Click to see or cancel the waiting ones." />
                     <TextBlock x:Name="SyncNote" Text="No match" Visibility="Collapsed" FontSize="12" VerticalAlignment="Center" Margin="0,0,4,0"
                                Foreground="{DynamicResource BilboWarn}" />
                     <Button x:Name="SyncButton" Style="{StaticResource BilboIcon}" Width="36" Height="36" Content="&#xE895;"

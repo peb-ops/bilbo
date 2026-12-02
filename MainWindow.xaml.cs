@@ -1,4 +1,4 @@
-using System.ComponentModel;
+﻿using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
 using System.Text.RegularExpressions;
@@ -18,6 +18,7 @@ namespace Bilbo;
 public partial class MainWindow : Window
 {
     readonly AppSettings settings = App.Settings;
+    readonly RecentFolders recent = new(App.Settings.RecentFolders);
     readonly DispatcherTimer previewTimer = new() { Interval = TimeSpan.FromMilliseconds(120) };
     readonly DispatcherTimer searchTimer = new() { Interval = TimeSpan.FromMilliseconds(120) };
     readonly Dictionary<FilePanel, PanelTab> syncTabs = new();
@@ -51,10 +52,12 @@ public partial class MainWindow : Window
         active = LeftPanel;
         session = new SessionSaver(CapturePanels, () => SettingsStore.Save(settings), TimeSpan.FromSeconds(2));
 
+        var folderSorts = new FolderSorts(settings.FolderSorts);
         foreach (var panel in new[] { LeftPanel, RightPanel })
         {
+            panel.Sorts = folderSorts;
             panel.Activated += SetActivePanel;
-            panel.PathChanged += p => { UpdateActions(); if (p == active) SchedulePreview(); FollowSync(p); session.Changed(); };
+            panel.PathChanged += p => { recent.Add(p.CurrentPath); UpdateActions(); if (p == active) SchedulePreview(); FollowSync(p); session.Changed(); };
             panel.StateChanged += () => session.Changed();
             panel.SelectionInfoChanged += p => { if (p == active) { UpdateActions(); SchedulePreview(); } };
             panel.ContextMenuRequested += OnContextMenuRequested;
@@ -127,6 +130,9 @@ public partial class MainWindow : Window
 
         SetActivePanel(settings.ActivePanel == 1 ? RightPanel : LeftPanel);
         session.Start(autoSave: firstWindow != null);
+        notifier = new Notifier(Hwnd);
+        ShellOps.Transfers.Changed += UpdateQueueButton;
+        ShellOps.Transfers.Finished += OnTransferFinished;
         if (App.StartupPath is { } startPath) await active.NavigateAsync(startPath);
         active.FocusGrid();
 
@@ -155,8 +161,44 @@ public partial class MainWindow : Window
 
         settings.Theme = ThemeService.Mode;
         session.Close();
+        ShellOps.Transfers.Changed -= UpdateQueueButton;
+        ShellOps.Transfers.Finished -= OnTransferFinished;
+        notifier?.Dispose();
         firstWindow?.Dispose();
         search?.Dispose(); // the helper exits when its pipe closes
+    }
+
+    // ---- Transfer queue + "done" notifications ----
+
+    Notifier? notifier;
+
+    /// <summary>Copies and moves at least this long get a notification when Bilbo isn't the front window.</summary>
+    static readonly TimeSpan NotifyAfter = TimeSpan.FromSeconds(10);
+
+    void UpdateQueueButton()
+    {
+        int n = ShellOps.Transfers.Waiting.Count;
+        QueueButton.Visibility = n > 0 ? Visibility.Visible : Visibility.Collapsed;
+        QueueButton.Content = $"{n} waiting";
+    }
+
+    void Queue_Click(object sender, RoutedEventArgs e)
+    {
+        var menu = new ContextMenu { PlacementTarget = QueueButton, Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom };
+        menu.SetResourceReference(FontFamilyProperty, "UiFont");
+        if (ShellOps.Transfers.Running is { } now) menu.Items.Add(new MenuItem { Header = "Now: " + now, IsEnabled = false });
+        foreach (var w in ShellOps.Transfers.Waiting) menu.Items.Add(new MenuItem { Header = "Waiting: " + w, IsEnabled = false });
+        menu.Items.Add(new Separator());
+        var cancel = new MenuItem { Header = "Cancel the waiting ones" };
+        cancel.Click += (_, _) => ShellOps.Transfers.CancelWaiting();
+        menu.Items.Add(cancel);
+        menu.IsOpen = true;
+    }
+
+    void OnTransferFinished(string description, TimeSpan took, bool ok)
+    {
+        if (took < NotifyAfter || IsActive) return;
+        notifier?.Notify(ok ? "Done" : "Stopped or failed", description);
     }
 
     void CapturePanels()
@@ -313,6 +355,7 @@ public partial class MainWindow : Window
             (Key.W, Ctrl) => "closetab",
             (Key.D, Ctrl) => "favadd",
             (Key.H, Ctrl) => "hidden",
+            (Key.H, Ctrl | Shift) => "checksum",
             (Key.B, Ctrl) => "sidebar",
             (Key.B, Ctrl | Shift) => "flat",
             (Key.S, Ctrl | Shift) => "space",
@@ -329,6 +372,9 @@ public partial class MainWindow : Window
             (Key.X, Ctrl) when inGrid => "clipcut",
             (Key.V, Ctrl) when inGrid => "paste",
             (Key.Z, Ctrl) when inGrid => "undo", // text boxes keep their own
+            (Key.Add, None) when inGrid => "selectmask",
+            (Key.Subtract, None) when inGrid => "unselectmask",
+            (Key.Multiply, None) when inGrid => "invertsel",
             (Key.C, Ctrl | Shift) when inGrid => "copypath",
             (Key.Enter, Alt) when inGrid => "props",
             (Key.Enter, Alt | Shift) when inGrid => "calcall",
@@ -374,6 +420,10 @@ public partial class MainWindow : Window
                 case "clipcopy": ClipboardFiles.Set(active.GetTargets().Select(i => i.FullPath), cut: false); break;
                 case "clipcut": ClipboardFiles.Set(active.GetTargets().Select(i => i.FullPath), cut: true); break;
                 case "paste": await PasteAsync(); break;
+                case "selectmask": MarkByMask(select: true); break;
+                case "unselectmask": MarkByMask(select: false); break;
+                case "invertsel": active.InvertMarks(); break;
+                case "checksum": ShowChecksums(); break;
                 case "find": Find(null); return;
                 case "search": SearchBox.Focus(); SearchBox.SelectAll(); return;
                 case "calcall": await active.CalcAllSizesAsync(); break;
@@ -772,6 +822,31 @@ public partial class MainWindow : Window
         ShellOps.ShowProperties(Hwnd, path);
     }
 
+    void ShowChecksums()
+    {
+        var files = active.GetTargets().Where(i => !i.IsDirectory).Select(i => i.FullPath).ToList();
+        if (files.Count == 0)
+        {
+            MessageBox.Show(this, "Select one or more files (folders have no checksum).", "Checksums", MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
+        new ChecksumWindow(files) { Owner = this }.Show();
+    }
+
+    string lastMask = "";
+
+    void MarkByMask(bool select)
+    {
+        var ext = active.FocusedItem is { IsDirectory: false } f ? Path.GetExtension(f.Name) : "";
+        var suggestion = lastMask.Length > 0 ? lastMask : ext.Length > 0 ? "*" + ext : "*.*";
+        var mask = InputDialog.Ask(this, select ? "Select" : "Unselect",
+            $"{(select ? "Select" : "Unselect")} files matching (e.g. *.jpg;*.png; end with \\ for folders, as in 2024*\\):", suggestion)?.Trim();
+        if (string.IsNullOrEmpty(mask)) return;
+        lastMask = mask;
+        if (active.MarkByMask(mask, select) == 0)
+            MessageBox.Show(this, $"Nothing here matches {mask}.", select ? "Select" : "Unselect", MessageBoxButton.OK, MessageBoxImage.Information);
+    }
+
     async Task PasteAsync()
     {
         var (files, cut) = ClipboardFiles.Get();
@@ -842,9 +917,10 @@ public partial class MainWindow : Window
         Add("Copy path", () => { Clipboard.SetText(path); return Task.CompletedTask; });
         Add("Open in File Explorer", () => OpenInExplorerAsync(path));
         menu.Items.Add(new Separator());
-        Add("Close tab", () => panel.CloseTabAsync(tab), tab == panel.ActiveTab ? "Ctrl+W" : null, panel.Tabs.Count > 1);
-        Add("Close other tabs", () => panel.CloseOtherTabsAsync(tab), enabled: TabRules.Others(panel.Tabs, tab).Count > 0);
-        Add("Close tabs to the right", () => panel.CloseTabsToRightAsync(tab), enabled: TabRules.ToTheRight(panel.Tabs, tab).Count > 0);
+        Add(tab.IsLocked ? "Unlock tab" : "Lock tab", () => { panel.SetLocked(tab, !tab.IsLocked); return Task.CompletedTask; });
+        Add("Close tab", () => panel.CloseTabAsync(tab), tab == panel.ActiveTab ? "Ctrl+W" : null, panel.Tabs.Count > 1 && !tab.IsLocked);
+        Add("Close other tabs", () => panel.CloseOtherTabsAsync(tab), enabled: TabRules.Others(panel.Tabs, tab, t => t.IsLocked).Count > 0);
+        Add("Close tabs to the right", () => panel.CloseTabsToRightAsync(tab), enabled: TabRules.ToTheRight(panel.Tabs, tab, t => t.IsLocked).Count > 0);
         menu.Items.Add(new Separator());
         Add("Reopen closed tab", () => panel.ReopenTabAsync(), "Ctrl+Shift+T", panel.CanReopenTab);
         menu.IsOpen = true;
@@ -877,6 +953,31 @@ public partial class MainWindow : Window
     /// <summary>One instant-search result row.</summary>
     sealed record SearchRow(string Name, string Folder, string FullPath, bool IsDirectory, System.Windows.Media.ImageSource? Icon);
 
+    const int RecentShown = 12, RecentWithResults = 5;
+
+    /// <summary>Recent folders matching the search text (all of them, newest first, for an empty box).</summary>
+    List<SearchRow> RecentRows(string text, int limit) =>
+        recent.Matching(text, limit).Select(p => new SearchRow(
+            Path.GetFileName(p.TrimEnd('\\')) is { Length: > 0 } n ? n : p,
+            "Recent · " + (Path.GetDirectoryName(p) ?? p), p, true, ShellIcons.FolderIcon)).ToList();
+
+    void SearchBox_GotKeyboardFocus(object sender, KeyboardFocusChangedEventArgs e)
+    {
+        if (SearchBox.Text.Trim().Length == 0) ShowRecent();
+    }
+
+    /// <summary>Empty search box: the recent folders, ready for Up / Down and Enter.</summary>
+    void ShowRecent()
+    {
+        var rows = RecentRows("", RecentShown);
+        if (rows.Count == 0) { SearchPopup.IsOpen = false; return; }
+        SearchResults.ItemsSource = rows;
+        SearchResults.SelectedIndex = -1; // Enter on an empty box does nothing until a row is picked
+        EnableSearchButton.Visibility = Visibility.Collapsed;
+        SearchStatus.Text = "Recent folders · ↓ ↑ pick · Enter go there · type to search";
+        SearchPopup.IsOpen = true;
+    }
+
     async void SearchBox_PreviewKeyDown(object sender, KeyEventArgs e)
     {
         int count = SearchResults.Items.Count;
@@ -898,14 +999,14 @@ public partial class MainWindow : Window
         if (e.Key != Key.Enter) return;
         e.Handled = true;
         var text = SearchBox.Text.Trim();
-        if (text.Length == 0) return;
 
-        // A highlighted instant result: go there (Ctrl+Enter opens it instead).
+        // A highlighted result or recent folder: go there (Ctrl+Enter opens it instead).
         if (Keyboard.Modifiers != ModifierKeys.Shift && SearchPopup.IsOpen && SearchResults.SelectedItem is SearchRow row)
         {
             OpenSearchRow(row, open: Keyboard.Modifiers == ModifierKeys.Control);
             return;
         }
+        if (text.Length == 0) return;
 
         try
         {
@@ -931,7 +1032,13 @@ public partial class MainWindow : Window
     {
         searchTimer.Stop();
         var text = SearchBox.Text.Trim();
-        if (text.Length == 0 || LooksLikePath(text))
+        if (text.Length == 0)
+        {
+            if (SearchBox.IsKeyboardFocused) ShowRecent();
+            else SearchPopup.IsOpen = false;
+            return;
+        }
+        if (LooksLikePath(text))
         {
             SearchPopup.IsOpen = false;
             return;
@@ -952,7 +1059,8 @@ public partial class MainWindow : Window
     void ShowSearchHint()
     {
         if (!SearchBox.IsKeyboardFocused) return;
-        SearchResults.ItemsSource = null;
+        // Recent folders still match without instant search; not preselected, so Enter keeps searching this folder.
+        SearchResults.ItemsSource = RecentRows(SearchBox.Text.Trim(), RecentWithResults);
         var state = search?.Current ?? InstantSearch.State.Off;
         EnableSearchButton.Visibility = state is InstantSearch.State.Off or InstantSearch.State.Failed ? Visibility.Visible : Visibility.Collapsed;
         EnableSearchButton.Content = state == InstantSearch.State.Failed ? "Try again" : "Enable instant search";
@@ -1007,10 +1115,13 @@ public partial class MainWindow : Window
         var result = await search.QueryAsync(text, settings.ShowHidden, 200);
         if (result == null || SearchBox.Text.Trim() != text) return; // superseded by newer typing
         Perf.Record(Perf.SearchRoundTrip, Perf.Since(started));
-        var rows = await Task.Run(() => result.Hits.Select(h => new SearchRow(
+        var recentRows = RecentRows(text, RecentWithResults);
+        var recentPaths = recentRows.Select(r => r.FullPath).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var hits = await Task.Run(() => result.Hits.Where(h => !recentPaths.Contains(h.Path)).Select(h => new SearchRow(
             Path.GetFileName(h.Path), Path.GetDirectoryName(h.Path) ?? "", h.Path, h.IsDirectory,
             ShellIcons.Get(h.Path, h.IsDirectory, h.Attributes))).ToList());
         if (SearchBox.Text.Trim() != text || !SearchBox.IsKeyboardFocused) return;
+        var rows = recentRows.Concat(hits).ToList();
 
         SearchResults.ItemsSource = rows;
         if (rows.Count > 0) SearchResults.SelectedIndex = 0;

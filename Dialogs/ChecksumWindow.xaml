@@ -1,0 +1,86 @@
+<Window x:Class="Bilbo.Dialogs.ChecksumWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Checksums" Width="760" Height="560" MinWidth="520" MinHeight="320"
+        WindowStartupLocation="CenterOwner" ShowInTaskbar="False"
+        Background="{DynamicResource BilboBg}" Foreground="{DynamicResource BilboText}">
+    <Window.Resources>
+        <Style x:Key="HashText" TargetType="TextBox">
+            <Setter Property="IsReadOnly" Value="True" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="Foreground" Value="{DynamicResource BilboText2}" />
+            <Setter Property="FontFamily" Value="Consolas" />
+            <Setter Property="FontSize" Value="12" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+        </Style>
+
+        <DataTemplate x:Key="HashLine">
+            <DockPanel Margin="0,1">
+                <TextBlock DockPanel.Dock="Left" Width="64" Text="{Binding Algorithm}" FontSize="12" VerticalAlignment="Center"
+                           Foreground="{DynamicResource BilboMuted}" />
+                <Button DockPanel.Dock="Right" Style="{StaticResource BilboFlat}" Padding="8,1" FontSize="11.5" Content="Copy"
+                        Click="CopyHash_Click" Tag="{Binding Value}" ToolTip="Copy this hash" />
+                <TextBox x:Name="Value" Style="{StaticResource HashText}" Text="{Binding Value, Mode=OneWay}" />
+            </DockPanel>
+            <DataTemplate.Triggers>
+                <DataTrigger Binding="{Binding Highlight}" Value="True">
+                    <Setter TargetName="Value" Property="Foreground" Value="{DynamicResource BilboAccent}" />
+                    <Setter TargetName="Value" Property="FontWeight" Value="SemiBold" />
+                </DataTrigger>
+            </DataTemplate.Triggers>
+        </DataTemplate>
+
+        <DataTemplate x:Key="FileRow">
+            <Border Background="{DynamicResource BilboPanel}" BorderBrush="{DynamicResource BilboStroke}" BorderThickness="1"
+                    CornerRadius="8" Padding="14,10" Margin="0,0,0,8">
+                <StackPanel>
+                    <DockPanel>
+                        <TextBlock x:Name="Verdict" DockPanel.Dock="Right" Text="{Binding Verdict}" FontWeight="SemiBold" FontSize="12.5"
+                                   VerticalAlignment="Center" Margin="12,0,0,0" />
+                        <TextBlock Text="{Binding Name}" FontWeight="SemiBold" FontSize="13.5" TextTrimming="CharacterEllipsis"
+                                   ToolTip="{Binding Path}" />
+                    </DockPanel>
+                    <TextBlock Text="{Binding Status}" FontSize="12" Foreground="{DynamicResource BilboMuted}" Margin="0,2,0,4" />
+                    <ItemsControl ItemsSource="{Binding Lines}" ItemTemplate="{StaticResource HashLine}" />
+                </StackPanel>
+            </Border>
+            <DataTemplate.Triggers>
+                <DataTrigger Binding="{Binding State}" Value="Ok">
+                    <Setter TargetName="Verdict" Property="Foreground" Value="{DynamicResource BilboAccent}" />
+                </DataTrigger>
+                <DataTrigger Binding="{Binding State}" Value="Bad">
+                    <Setter TargetName="Verdict" Property="Foreground" Value="{DynamicResource BilboDanger}" />
+                </DataTrigger>
+            </DataTemplate.Triggers>
+        </DataTemplate>
+    </Window.Resources>
+
+    <DockPanel Margin="18,14,18,16">
+        <StackPanel DockPanel.Dock="Top" Margin="0,0,0,12">
+            <TextBlock Text="Compare with a hash" FontSize="12" Foreground="{DynamicResource BilboMuted}" Margin="0,0,0,4" />
+            <Border Background="{DynamicResource BilboPanel}" BorderBrush="{DynamicResource BilboStroke}" BorderThickness="1"
+                    CornerRadius="6" Padding="10,6">
+                <Grid>
+                    <TextBox x:Name="ExpectedBox" Style="{StaticResource BareTextBox}" FontFamily="Consolas" FontSize="12.5"
+                             TextChanged="ExpectedBox_TextChanged" />
+                    <TextBlock Style="{StaticResource HintText}" Tag="{Binding Text, ElementName=ExpectedBox}"
+                               Text="Paste a SHA-256, SHA-1 or MD5 hash from the download page" FontSize="12.5" />
+                </Grid>
+            </Border>
+            <TextBlock x:Name="CompareResult" FontSize="12.5" FontWeight="SemiBold" Margin="0,6,0,0" Visibility="Collapsed" />
+        </StackPanel>
+
+        <DockPanel DockPanel.Dock="Bottom" Margin="0,8,0,0">
+            <Button DockPanel.Dock="Right" Style="{StaticResource BilboFlat}" Padding="14,5" Content="Close" IsCancel="True" Click="Close_Click" />
+            <Button x:Name="CopyAllButton" DockPanel.Dock="Right" Style="{StaticResource BilboFlat}" Padding="14,5" Margin="0,0,8,0"
+                    Content="Copy all as SHA-256 list" Click="CopyAll_Click" IsEnabled="False"
+                    ToolTip="hash  name lines (the sha256sum format), ready to save as a .sha256 file" />
+            <TextBlock x:Name="Summary" FontSize="12" Foreground="{DynamicResource BilboMuted}" VerticalAlignment="Center" />
+        </DockPanel>
+
+        <ScrollViewer VerticalScrollBarVisibility="Auto">
+            <ItemsControl x:Name="Rows" ItemTemplate="{StaticResource FileRow}" />
+        </ScrollViewer>
+    </DockPanel>
+</Window>

@@ -1,4 +1,4 @@
-using System.Collections.ObjectModel;
+﻿using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.IO;
 using System.Windows;
@@ -113,10 +113,10 @@ public partial class FilePanel : UserControl
     {
         ShowHidden = showHidden;
         var paths = state.Tabs.Count > 0 ? state.Tabs : [fallback];
-        var direction = state.SortDescending ? ListSortDirection.Descending : ListSortDirection.Ascending;
-        var sortMember = state.SortMember == "Extension" ? "TypeName" : state.SortMember;
         foreach (var p in paths)
-            tabs.Add(CreateTab(PathUtil.ExistingAncestor(p) ?? fallback, sortMember, direction));
+            tabs.Add(CreateTab(PathUtil.ExistingAncestor(p) ?? fallback));
+        foreach (var i in state.LockedTabs)
+            if (i >= 0 && i < tabs.Count && state.Tabs.Count > 0) tabs[i].IsLocked = true;
         await SwitchToTabAsync(tabs[Math.Clamp(state.ActiveTab, 0, tabs.Count - 1)]);
     }
 
@@ -124,14 +124,17 @@ public partial class FilePanel : UserControl
     {
         Tabs = tabs.Select(t => t.FolderPath).ToList(),
         ActiveTab = tabs.IndexOf(active),
-        SortMember = active.NormalSort.Member,
-        SortDescending = active.NormalSort.Direction == ListSortDirection.Descending,
+        LockedTabs = tabs.Select((t, i) => t.IsLocked ? i : -1).Where(i => i >= 0).ToList(),
     };
 
-    PanelTab CreateTab(string path, string sortMember, ListSortDirection direction)
+    /// <summary>Each folder's own sort (shared by both panels). Set before <see cref="InitAsync"/>.</summary>
+    public FolderSorts Sorts { get; set; } = new([]);
+
+    PanelTab CreateTab(string path)
     {
         var tab = new PanelTab(path) { ShowHidden = ShowHidden };
-        tab.SetSort(sortMember, direction);
+        var (member, direction) = Sorts.For(path);
+        tab.SetSort(member, direction);
         return tab;
     }
 
@@ -195,6 +198,17 @@ public partial class FilePanel : UserControl
 
         string old = tab.FolderPath;
         bool changed = !PathUtil.Same(old, path);
+        if (changed && tab.IsLocked)
+        {
+            // A locked tab keeps its folder: the other one opens in a new tab next to it.
+            if (!Directory.Exists(path)) { ShowError($"Folder not found:\n{path}"); return false; }
+            var opened = CreateTab(path);
+            opened.LastFocusedName = focusName;
+            if (recordHistory) opened.Back.Push(old);
+            tabs.Insert(tabs.IndexOf(tab) + 1, opened);
+            await SwitchToTabAsync(opened);
+            return true;
+        }
         if (changed)
         {
             CancelSizeCalc();
@@ -438,11 +452,11 @@ public partial class FilePanel : UserControl
 
     #region Tabs
 
-    /// <summary>Opens a tab next to <paramref name="after"/> (default: the current tab), with its folder and sort unless a path is given.</summary>
+    /// <summary>Opens a tab next to <paramref name="after"/> (default: the current tab), with its folder unless a path is given; the folder brings its own sort.</summary>
     public async Task NewTabAsync(string? path = null, PanelTab? after = null)
     {
         after ??= active;
-        var tab = CreateTab(path ?? after.FolderPath, after.NormalSort.Member, after.NormalSort.Direction);
+        var tab = CreateTab(path ?? after.FolderPath);
         tabs.Insert(tabs.IndexOf(after) + 1, tab);
         await SwitchToTabAsync(tab);
     }
@@ -451,7 +465,7 @@ public partial class FilePanel : UserControl
     {
         tab ??= active;
         int i = tabs.IndexOf(tab);
-        if (i < 0 || tabs.Count <= 1) return Task.CompletedTask;
+        if (i < 0 || tabs.Count <= 1 || tab.IsLocked) return Task.CompletedTask;
         return CloseTabsAsync([tab], tabs[i + 1 < tabs.Count ? i + 1 : i - 1]);
     }
 
@@ -465,9 +479,17 @@ public partial class FilePanel : UserControl
         return SwitchToTabAsync(tab);
     }
 
-    public Task CloseOtherTabsAsync(PanelTab tab) => CloseTabsAsync(TabRules.Others(tabs, tab), tab);
+    public Task CloseOtherTabsAsync(PanelTab tab) => CloseTabsAsync(TabRules.Others(tabs, tab, IsLocked), tab);
 
-    public Task CloseTabsToRightAsync(PanelTab tab) => CloseTabsAsync(TabRules.ToTheRight(tabs, tab), tab);
+    public Task CloseTabsToRightAsync(PanelTab tab) => CloseTabsAsync(TabRules.ToTheRight(tabs, tab, IsLocked), tab);
+
+    static bool IsLocked(PanelTab t) => t.IsLocked;
+
+    public void SetLocked(PanelTab tab, bool locked)
+    {
+        tab.IsLocked = locked;
+        StateChanged?.Invoke();
+    }
 
     /// <summary>Closes several tabs; shows <paramref name="keep"/> if the current tab is one of them.</summary>
     async Task CloseTabsAsync(IReadOnlyList<PanelTab> closing, PanelTab keep)
@@ -544,6 +566,76 @@ public partial class FilePanel : UserControl
         e.Handled = true;
     }
 
+    // ---- Dragging tabs: reorder in this panel, or drop on the other panel's tab strip to move the tab there ----
+
+    const string TabFormat = "Bilbo.Tab";
+    sealed record DraggedTab(FilePanel From, PanelTab Tab);
+    Point? tabPressAt;
+
+    void Tab_PreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e) => tabPressAt = e.GetPosition(TabsList);
+
+    void Tab_PreviewMouseMove(object sender, MouseEventArgs e)
+    {
+        if (tabPressAt is not { } start || e.LeftButton != MouseButtonState.Pressed || sender is not FrameworkElement { Tag: PanelTab tab } source)
+            return;
+        var delta = e.GetPosition(TabsList) - start;
+        if (Math.Abs(delta.X) < SystemParameters.MinimumHorizontalDragDistance && Math.Abs(delta.Y) < SystemParameters.MinimumVerticalDragDistance)
+            return;
+        tabPressAt = null;
+        source.ReleaseMouseCapture(); // the button holds the mouse; dropping must not end in a click
+        DragDrop.DoDragDrop(source, new DataObject(TabFormat, new DraggedTab(this, tab)), DragDropEffects.Move);
+    }
+
+    void Tab_PreviewMouseLeftButtonUp(object sender, MouseButtonEventArgs e) => tabPressAt = null;
+
+    int TabDropIndex(DragEventArgs e)
+    {
+        var bounds = new List<(double, double)>();
+        for (int i = 0; i < tabs.Count; i++)
+            if (TabsList.ItemContainerGenerator.ContainerFromIndex(i) is FrameworkElement c)
+                bounds.Add((c.TranslatePoint(new Point(), TabsList).X, c.ActualWidth));
+        return TabRules.DropIndex(bounds, e.GetPosition(TabsList).X);
+    }
+
+    void TabStrip_DragOver(object sender, DragEventArgs e)
+    {
+        e.Handled = true;
+        if (e.Data.GetData(TabFormat) is not DraggedTab d) { e.Effects = DragDropEffects.None; return; }
+        if (d.From != this)
+        {
+            e.Effects = d.From.tabs.Count > 1 ? DragDropEffects.Move : DragDropEffects.None; // a panel keeps one tab
+            return;
+        }
+        e.Effects = DragDropEffects.Move;
+        // Same panel: move the tab as the mouse goes, so the strip shows where it will land.
+        int from = tabs.IndexOf(d.Tab), to = TabDropIndex(e);
+        if (to > from) to--; // the tab itself leaves its old place
+        if (from >= 0 && to != from) { tabs.Move(from, to); StateChanged?.Invoke(); }
+    }
+
+    async void TabStrip_Drop(object sender, DragEventArgs e)
+    {
+        e.Handled = true;
+        if (e.Data.GetData(TabFormat) is not DraggedTab d || d.From == this || d.From.tabs.Count < 2) return;
+        int index = TabDropIndex(e);
+        Activated?.Invoke(this);
+        await d.From.GiveAwayTabAsync(d.Tab);
+        d.Tab.ShowHidden = ShowHidden;
+        tabs.Insert(Math.Min(index, tabs.Count), d.Tab);
+        await SwitchToTabAsync(d.Tab);
+    }
+
+    /// <summary>Removes a tab that moves to the other panel (not "closed": it can't be reopened here).</summary>
+    async Task GiveAwayTabAsync(PanelTab tab)
+    {
+        int i = tabs.IndexOf(tab);
+        if (i < 0 || tabs.Count < 2) return;
+        var switching = tab == active ? SwitchToTabAsync(tabs[i + 1 < tabs.Count ? i + 1 : i - 1]) : Task.CompletedTask;
+        tabs.Remove(tab);
+        tab.IsCurrent = tab.IsHighlighted = false;
+        await switching;
+    }
+
     #endregion
 
     #region Cursor, marks, focus, sizes
@@ -572,6 +664,36 @@ public partial class FilePanel : UserControl
             first ??= item;
         }
         if (first != null) FileGrid.ScrollIntoView(first);
+        UpdateMarks();
+        UpdateStatus();
+        SelectionInfoChanged?.Invoke(this);
+    }
+
+    /// <summary>Selects (or unselects) the items picked by <paramref name="mask"/>, keeping the rest of the selection.</summary>
+    public int MarkByMask(string mask, bool select)
+    {
+        var picked = NameFilter.Pick(VisibleItems, mask);
+        foreach (var item in picked)
+        {
+            if (select && !FileGrid.SelectedItems.Contains(item)) FileGrid.SelectedItems.Add(item);
+            else if (!select) FileGrid.SelectedItems.Remove(item);
+        }
+        AfterMarking();
+        return picked.Count;
+    }
+
+    /// <summary>Selects what wasn't selected and unselects what was (files and folders).</summary>
+    public void InvertMarks()
+    {
+        var selected = FileGrid.SelectedItems.Cast<FileItem>().ToHashSet();
+        FileGrid.SelectedItems.Clear();
+        foreach (var item in VisibleItems)
+            if (!selected.Contains(item)) FileGrid.SelectedItems.Add(item);
+        AfterMarking();
+    }
+
+    void AfterMarking()
+    {
         UpdateMarks();
         UpdateStatus();
         SelectionInfoChanged?.Invoke(this);
@@ -990,7 +1112,9 @@ public partial class FilePanel : UserControl
         if (loadsRunning++ == 0) loadingTimer.Start();
         try
         {
-            return await tab.LoadAsync(path, progress, scan?.Token ?? default);
+            // Another folder: show it in its own sort.
+            var folderSort = PathUtil.Same(tab.FolderPath, path) ? ((string, ListSortDirection)?)null : Sorts.For(path);
+            return await tab.LoadAsync(path, progress, scan?.Token ?? default, folderSort);
         }
         finally
         {
@@ -1166,6 +1290,7 @@ public partial class FilePanel : UserControl
             : ListSortDirection.Ascending;
         var focused = FocusedItem;
         active.SetSort(member, direction);
+        if (!active.SpaceMap) Sorts.Remember(active.FolderPath, member, direction); // the space map's sort is its own
         StateChanged?.Invoke();
         UpdateSortGlyphs();
         if (focused != null) FileGrid.ScrollIntoView(focused);

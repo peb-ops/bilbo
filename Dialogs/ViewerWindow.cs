@@ -16,6 +16,8 @@ public sealed class ViewerWindow : Window
         { ".png", ".jpg", ".jpeg", ".jfif", ".bmp", ".gif", ".ico", ".tif", ".tiff", ".jxr", ".wdp", ".webp", ".heic", ".avif" };
 
     const int MaxTextBytes = 4 * 1024 * 1024;
+    /// <summary>Bigger images are shown with their longer side this long: a 4K screen's, at most 64 MB in memory.</summary>
+    const int MaxImageSide = 4096;
     const int MaxHexBytes = 256 * 1024;
 
     readonly string path;
@@ -96,19 +98,13 @@ public sealed class ViewerWindow : Window
     {
         try
         {
-            var bmp = new BitmapImage();
-            bmp.BeginInit();
-            bmp.CacheOption = BitmapCacheOption.OnLoad;
-            bmp.CreateOptions = BitmapCreateOptions.IgnoreImageCache;
-            bmp.UriSource = new Uri(path);
-            bmp.EndInit();
-            bmp.Freeze();
+            var (bmp, width, height) = Controls.PreviewPane.LoadImage(path, MaxImageSide);
 
             var image = new Image { Source = bmp, Stretch = Stretch.Uniform, StretchDirection = StretchDirection.DownOnly, Margin = new Thickness(8) };
             RenderOptions.SetBitmapScalingMode(image, BitmapScalingMode.HighQuality);
             host.Content = image;
             bar.Visibility = Visibility.Collapsed;
-            status.Text = $"{bmp.PixelWidth} × {bmp.PixelHeight} px   ·   {Format.Size(fileLength)}";
+            status.Text = $"{width} × {height} px   ·   {Format.Size(fileLength)}";
             return true;
         }
         catch { return false; }

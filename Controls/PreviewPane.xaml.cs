@@ -157,18 +157,26 @@ public partial class PreviewPane : UserControl
         return (dirs, files, false);
     }
 
-    static (BitmapSource Image, int Width, int Height) LoadImage(string path)
+    /// <summary>
+    /// The image with its longer side at most <paramref name="maxSide"/> pixels, plus its real size. It is decoded at that size,
+    /// so a huge photo never takes its full size in memory. Frozen: safe to load on another thread.
+    /// </summary>
+    internal static (BitmapSource Image, int Width, int Height) LoadImage(string path, int maxSide = MaxImageWidth)
     {
         using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-        var frame = BitmapDecoder.Create(fs, BitmapCreateOptions.None, BitmapCacheOption.OnLoad).Frames[0];
-        BitmapSource result = frame;
-        if (frame.PixelWidth > MaxImageWidth)
-        {
-            double scale = (double)MaxImageWidth / frame.PixelWidth;
-            result = new TransformedBitmap(frame, new ScaleTransform(scale, scale));
-        }
-        result.Freeze();
-        return (result, frame.PixelWidth, frame.PixelHeight);
+        // DelayCreation: reads only the header, for the real size.
+        var header = BitmapDecoder.Create(fs, BitmapCreateOptions.DelayCreation, BitmapCacheOption.None).Frames[0];
+        int width = header.PixelWidth, height = header.PixelHeight;
+        fs.Position = 0;
+        var image = new BitmapImage();
+        image.BeginInit();
+        image.CacheOption = BitmapCacheOption.OnLoad; // read it all now, so the file can be closed
+        image.StreamSource = fs;
+        if (width >= height && width > maxSide) image.DecodePixelWidth = maxSide; // one side only: the other keeps the aspect
+        else if (height > width && height > maxSide) image.DecodePixelHeight = maxSide;
+        image.EndInit();
+        image.Freeze();
+        return (image, width, height);
     }
 
     /// <summary>First 64 KB as text, or null for binary content.</summary>

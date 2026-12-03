@@ -28,7 +28,10 @@ public partial class MainWindow : Window
     /// <summary>Held by the first Bilbo window, the only one that saves its tabs as they change; null in later ones.</summary>
     readonly Mutex? firstWindow = SessionSaver.TryClaim(@"Local\Bilbo.FirstWindow");
     FilePanel active;
-    bool previewOn;
+    /// <summary>Preview or Git pane, shown in place of the inactive panel; null when both panels show.</summary>
+    UserControl? sidePane;
+    bool previewOn => sidePane == Preview;
+    bool gitOn => sidePane == GitView;
     InstantSearch? search;
     PerfWindow? perfWindow;
     PanelSync? sync;
@@ -50,14 +53,17 @@ public partial class MainWindow : Window
             ThemeMenu.Items.Add(item);
         }
         active = LeftPanel;
-        session = new SessionSaver(CapturePanels, () => SettingsStore.Save(settings), TimeSpan.FromSeconds(2));
+        // Only the first window auto-saves; a later one saves on close, merging just its own window and tabs.
+        session = new SessionSaver(CapturePanels,
+            () => { if (firstWindow != null) SettingsStore.Save(settings); else SettingsStore.SaveWindowState(settings); },
+            TimeSpan.FromSeconds(2));
 
         var folderSorts = new FolderSorts(settings.FolderSorts);
         foreach (var panel in new[] { LeftPanel, RightPanel })
         {
             panel.Sorts = folderSorts;
             panel.Activated += SetActivePanel;
-            panel.PathChanged += p => { recent.Add(p.CurrentPath); UpdateActions(); if (p == active) SchedulePreview(); FollowSync(p); session.Changed(); };
+            panel.PathChanged += p => { recent.Add(p.CurrentPath); UpdateActions(); if (p == active) { SchedulePreview(); if (gitOn) GitView.ShowFolder(p.CurrentPath); } FollowSync(p); session.Changed(); };
             panel.StateChanged += () => session.Changed();
             panel.SelectionInfoChanged += p => { if (p == active) { UpdateActions(); SchedulePreview(); } };
             panel.ContextMenuRequested += OnContextMenuRequested;
@@ -79,7 +85,12 @@ public partial class MainWindow : Window
         Guide.Closed += () => { if (IsActive) active.FocusGrid(); };
         Places.SetTree(FavoriteTree.Initialize(settings));
 
-        Preview.CloseRequested += () => SetPreview(false);
+        Preview.CloseRequested += () => ShowSidePane(null);
+        GitView.CloseRequested += () => ShowSidePane(null);
+        GitView.Folder = () => active.CurrentPath;
+        GitView.CommandFinished += () => _ = active.ReloadAsync(); // clone, switch, pull… change files
+        GitView.Init(settings);
+        ApplyGitEnabled();
         previewTimer.Tick += (_, _) =>
         {
             previewTimer.Stop();
@@ -246,6 +257,10 @@ public partial class MainWindow : Window
         if (previewOn) PreviewButton.SetResourceReference(BackgroundProperty, "BilboSegmentOn");
         else PreviewButton.ClearValue(BackgroundProperty);
 
+        GitButton.ToolTip = gitOn ? "Close Git (Ctrl+G)" : "Git pane (Ctrl+G)";
+        if (gitOn) GitButton.SetResourceReference(BackgroundProperty, "BilboSegmentOn");
+        else GitButton.ClearValue(BackgroundProperty);
+
         if (sync != null) SyncButton.SetResourceReference(BackgroundProperty, "BilboSegmentOn");
         else SyncButton.ClearValue(BackgroundProperty);
         SyncButton.SetResourceReference(ForegroundProperty, syncMiss != null ? "BilboWarn" : "BilboText");
@@ -257,24 +272,28 @@ public partial class MainWindow : Window
     }
 
     /// <summary>Quick view replaces the inactive panel; it follows the active panel's cursor.</summary>
-    void SetPreview(bool on)
+    void SetPreview(bool on) => ShowSidePane(on ? Preview : null);
+
+    /// <summary>Shows <paramref name="pane"/> (Preview or Git) in place of the inactive panel; null shows both panels.</summary>
+    void ShowSidePane(UserControl? pane)
     {
-        previewOn = on;
+        previewTimer.Stop();
+        if (sidePane != null) sidePane.Visibility = Visibility.Collapsed;
+        sidePane = pane;
         LeftPanel.Visibility = Visibility.Visible;
         RightPanel.Visibility = Visibility.Visible;
-        if (on)
+        if (pane != null)
         {
             var hidden = Other;
             hidden.Visibility = Visibility.Collapsed;
-            Grid.SetColumn(Preview, hidden == LeftPanel ? 2 : 4);
-            Preview.Visibility = Visibility.Visible;
-            Preview.Invalidate();
-            Preview.Show(active.FocusedItem);
-        }
-        else
-        {
-            previewTimer.Stop();
-            Preview.Visibility = Visibility.Collapsed;
+            Grid.SetColumn(pane, hidden == LeftPanel ? 2 : 4);
+            pane.Visibility = Visibility.Visible;
+            if (pane == Preview)
+            {
+                Preview.Invalidate();
+                Preview.Show(active.FocusedItem);
+            }
+            else GitView.ShowFolder(active.CurrentPath, opening: true);
         }
         UpdateToggleButtons();
         if (IsActive) active.FocusGrid();
@@ -297,6 +316,7 @@ public partial class MainWindow : Window
     void ViewMenu_SubmenuOpened(object sender, RoutedEventArgs e)
     {
         PreviewMenuItem.IsChecked = previewOn;
+        GitMenuItem.IsChecked = gitOn;
         HiddenMenuItem.IsChecked = settings.ShowHidden;
         SidebarMenuItem.IsChecked = settings.ShowPlaces;
         CompactMenuItem.IsChecked = settings.CompactRows;
@@ -335,6 +355,7 @@ public partial class MainWindow : Window
             (Key.F2, Alt) => "drivesright",
             (Key.F2, Shift) => "compare",
             (Key.Q, Ctrl) => "preview",
+            (Key.G, Ctrl) => "git",
             (Key.M, Ctrl) => "batchrename",
             (Key.F3, None) => "view",
             (Key.F4, None) => "edit",
@@ -411,6 +432,9 @@ public partial class MainWindow : Window
                 case "undo": await UndoAsync(); break;
                 case "compare": CompareFolders(); break;
                 case "preview": SetPreview(!previewOn); return;
+                case "git":
+                    if (settings.GitEnabled) ShowSidePane(gitOn ? null : GitView);
+                    return;
                 case "mkdir": await NewFolderAsync(); break;
                 case "newfile": await NewFileAsync(); break;
                 case "delete": await DeleteAsync(permanent: false); break;
@@ -441,7 +465,7 @@ public partial class MainWindow : Window
                 case "filter": active.FocusFilter(); return;
                 case "path": active.FocusPath(); return;
                 case "switch":
-                    if (previewOn) SetPreview(false); // the other panel is hidden behind the preview
+                    if (sidePane != null) ShowSidePane(null); // the other panel is hidden behind the pane
                     SetActivePanel(Other);
                     break;
                 case "newtab": await active.NewTabAsync(); break;
@@ -502,6 +526,7 @@ public partial class MainWindow : Window
         }));
         menu.Items.Add(Toggle("Ask before moving to Recycle Bin", settings.ConfirmDelete, () => settings.ConfirmDelete = !settings.ConfirmDelete));
         menu.Items.Add(Toggle("Instant search on all drives (asks for admin once per session)", settings.InstantSearch, () => _ = SetInstantSearchAsync(!settings.InstantSearch)));
+        menu.Items.Add(Toggle("Git features", settings.GitEnabled, () => _ = SetGitEnabledAsync(!settings.GitEnabled)));
         menu.Items.Add(new Separator());
 
         var editor = new MenuItem { Header = "Set editor…" };
@@ -928,7 +953,7 @@ public partial class MainWindow : Window
 
     async Task OpenInOtherTabAsync(FilePanel from, string path)
     {
-        if (previewOn) SetPreview(false); // the other panel is hidden behind the preview
+        if (sidePane != null) ShowSidePane(null); // the other panel is hidden behind the pane
         var other = from == LeftPanel ? RightPanel : LeftPanel;
         await WithoutSync(() => other.NewTabAsync(path));
     }
@@ -1377,6 +1402,49 @@ public partial class MainWindow : Window
     void ShowAbout() => MessageBox.Show(this,
         $"Bilbo — dual-pane file manager\n\n.NET {Environment.Version}\nSettings: {SettingsStore.FilePath}",
         "About Bilbo");
+
+    #region Git
+
+    /// <summary>Turning Git on needs git.exe; offers to install it (winget) or shows where to get it.</summary>
+    async Task SetGitEnabledAsync(bool on)
+    {
+        if (on && Git.Find() == null && !await InstallGitAsync()) return;
+        settings.GitEnabled = on;
+        SettingsStore.Save(settings);
+        ApplyGitEnabled();
+        if (on) ShowSidePane(GitView);
+    }
+
+    void ApplyGitEnabled()
+    {
+        var visibility = settings.GitEnabled ? Visibility.Visible : Visibility.Collapsed;
+        GitButton.Visibility = visibility;
+        GitMenuItem.Visibility = visibility;
+        if (!settings.GitEnabled && gitOn) ShowSidePane(null);
+    }
+
+    /// <returns>True once git is installed.</returns>
+    async Task<bool> InstallGitAsync()
+    {
+        var winget = Git.FindWinget();
+        var answer = MessageBox.Show(this,
+            winget != null
+                ? "Git is not installed on this PC.\n\nYes: Bilbo installs Git for Windows now with winget (Windows asks for permission).\nNo: open the download page to install it yourself.\n\n" +
+                  "To install it later from a terminal: winget install --id Git.Git -e"
+                : $"Git is not installed on this PC.\n\nOpen the download page? Install Git for Windows with its default options, then turn Git features on again.",
+            "Bilbo · Git", winget != null ? MessageBoxButton.YesNoCancel : MessageBoxButton.OKCancel, MessageBoxImage.Information);
+        if (answer == MessageBoxResult.Yes && winget != null)
+        {
+            if (await Git.InstallAsync(winget)) return true;
+            ShowError($"Git was not installed. You can get it from {Git.DownloadPage}");
+            return false;
+        }
+        if (answer is MessageBoxResult.No or MessageBoxResult.OK)
+            Process.Start(new ProcessStartInfo(Git.DownloadPage) { UseShellExecute = true });
+        return false;
+    }
+
+    #endregion
 
     void ShowError(string message) => MessageBox.Show(this, message, "Bilbo", MessageBoxButton.OK, MessageBoxImage.Warning);
 

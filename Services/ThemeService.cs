@@ -33,7 +33,7 @@ public static class ThemeService
     static bool hooked;
 
     // Accent: lines, meters, check marks. AccentTint + AccentInk: soft fill with dark (or light) text for the main
-    // button. DangerSoft + DangerInk: Delete when it can act. Soft and washed on purpose: nothing glares.
+    // button. DangerSoft + DangerInk: Delete when it can act. Good + GoodSoft: added lines and new files in the Git pane. Soft and washed on purpose: nothing glares.
     static readonly Theme[] Themes =
     [
         new("Light", false, new()
@@ -46,6 +46,7 @@ public static class ThemeService
             ["BilboTrack"] = "#E5E5E5", ["BilboKbd"] = "#EBEBEB", ["BilboIdleCursor"] = "#F0F0F0",
             ["BilboHover"] = "#F0F0F0", ["BilboPressed"] = "#E4E4E4", ["BilboDanger"] = "#C72E2E", ["BilboWarn"] = "#8A5A00",
             ["BilboAccent"] = "#005FB8", ["BilboAccentTint"] = "#DCEBF8", ["BilboAccentInk"] = "#004A8F", ["BilboOnAccent"] = "#FFFFFF",
+            ["BilboGood"] = "#1A7F37", ["BilboGoodSoft"] = "#DFF2E3",
             ["BilboDangerSoft"] = "#F9E3E3", ["BilboDangerInk"] = "#A1260D",
         }),
         new("Dark", true, new()
@@ -58,6 +59,7 @@ public static class ThemeService
             ["BilboTrack"] = "#3C3C3C", ["BilboKbd"] = "#313131", ["BilboIdleCursor"] = "#2A2D2E",
             ["BilboHover"] = "#2A2D2E", ["BilboPressed"] = "#37373D", ["BilboDanger"] = "#F48771", ["BilboWarn"] = "#CCA700",
             ["BilboAccent"] = "#0078D4", ["BilboAccentTint"] = "#04395E", ["BilboAccentInk"] = "#FFFFFF", ["BilboOnAccent"] = "#FFFFFF",
+            ["BilboGood"] = "#73C991", ["BilboGoodSoft"] = "#1E3326",
             ["BilboDangerSoft"] = "#4B1F1F", ["BilboDangerInk"] = "#F8B4A6",
         }),
         new("Linen", false, new()
@@ -70,6 +72,7 @@ public static class ThemeService
             ["BilboTrack"] = "#E3DFD5", ["BilboKbd"] = "#E4E0D6", ["BilboIdleCursor"] = "#EDE9E0",
             ["BilboHover"] = "#ECE8DF", ["BilboPressed"] = "#E3DFD5", ["BilboDanger"] = "#A63D30", ["BilboWarn"] = "#80540A",
             ["BilboAccent"] = "#7F9C88", ["BilboAccentTint"] = "#DCE6DB", ["BilboAccentInk"] = "#2F4A39", ["BilboOnAccent"] = "#FFFFFF",
+            ["BilboGood"] = "#3F7A4A", ["BilboGoodSoft"] = "#E1ECDC",
             ["BilboDangerSoft"] = "#F2E0DC", ["BilboDangerInk"] = "#7A3328",
         }),
         new("Evergreen", true, new()
@@ -82,6 +85,7 @@ public static class ThemeService
             ["BilboTrack"] = "#353B37", ["BilboKbd"] = "#313733", ["BilboIdleCursor"] = "#2C322E",
             ["BilboHover"] = "#2A302C", ["BilboPressed"] = "#333A35", ["BilboDanger"] = "#F0A397", ["BilboWarn"] = "#E8C27A",
             ["BilboAccent"] = "#7FA88B", ["BilboAccentTint"] = "#2C3B31", ["BilboAccentInk"] = "#CDE3D2", ["BilboOnAccent"] = "#191C1A",
+            ["BilboGood"] = "#9ED4A8", ["BilboGoodSoft"] = "#24392B",
             ["BilboDangerSoft"] = "#3D2A28", ["BilboDangerInk"] = "#F0C2B8",
         }),
         new("Harbor", false, new()
@@ -94,6 +98,7 @@ public static class ThemeService
             ["BilboTrack"] = "#DCE1E7", ["BilboKbd"] = "#DFE4EA", ["BilboIdleCursor"] = "#E8ECF0",
             ["BilboHover"] = "#E9EDF1", ["BilboPressed"] = "#DFE4EA", ["BilboDanger"] = "#A33A3A", ["BilboWarn"] = "#7D5500",
             ["BilboAccent"] = "#7189AD", ["BilboAccentTint"] = "#DAE2EE", ["BilboAccentInk"] = "#273A55", ["BilboOnAccent"] = "#FFFFFF",
+            ["BilboGood"] = "#2F7046", ["BilboGoodSoft"] = "#DDEDE2",
             ["BilboDangerSoft"] = "#F2E1E1", ["BilboDangerInk"] = "#7A2E2E",
         }),
         new("Sandstone", false, new()
@@ -106,6 +111,7 @@ public static class ThemeService
             ["BilboTrack"] = "#E6DCD0", ["BilboKbd"] = "#E8DED2", ["BilboIdleCursor"] = "#EFE7DD",
             ["BilboHover"] = "#F0E8DE", ["BilboPressed"] = "#E6DCD0", ["BilboDanger"] = "#A1352F", ["BilboWarn"] = "#7F530A",
             ["BilboAccent"] = "#B98770", ["BilboAccentTint"] = "#F0DED2", ["BilboAccentInk"] = "#6B3B26", ["BilboOnAccent"] = "#FFFFFF",
+            ["BilboGood"] = "#4F7A3E", ["BilboGoodSoft"] = "#E5ECD9",
             ["BilboDangerSoft"] = "#F1DCDA", ["BilboDangerInk"] = "#7A2B28",
         }),
         new("Lavender", true, new()
@@ -118,6 +124,7 @@ public static class ThemeService
             ["BilboTrack"] = "#4A4755", ["BilboKbd"] = "#45424F", ["BilboIdleCursor"] = "#3C3946",
             ["BilboHover"] = "#3C3A47", ["BilboPressed"] = "#45424F", ["BilboDanger"] = "#F2A4AE", ["BilboWarn"] = "#E8C77F",
             ["BilboAccent"] = "#A397CC", ["BilboAccentTint"] = "#443F58", ["BilboAccentInk"] = "#DCD5F2", ["BilboOnAccent"] = "#2A2833",
+            ["BilboGood"] = "#9ED9B0", ["BilboGoodSoft"] = "#2E4038",
             ["BilboDangerSoft"] = "#4A3036", ["BilboDangerInk"] = "#F2C4CB",
         }),
     ];

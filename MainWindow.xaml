@@ -65,6 +65,7 @@
                     </MenuItem>
                     <MenuItem x:Name="ViewMenu" Header="_View" SubmenuOpened="ViewMenu_SubmenuOpened">
                         <MenuItem x:Name="PreviewMenuItem" Header="_Preview pane" InputGestureText="Ctrl+Q" IsCheckable="True" Tag="preview" Click="Cmd_Click" />
+                        <MenuItem x:Name="GitMenuItem" Header="_Git pane" InputGestureText="Ctrl+G" IsCheckable="True" Tag="git" Click="Cmd_Click" Visibility="Collapsed" />
                         <MenuItem x:Name="HiddenMenuItem" Header="Show _hidden files" InputGestureText="Ctrl+H" IsCheckable="True" Tag="hidden" Click="Cmd_Click" />
                         <MenuItem x:Name="SidebarMenuItem" Header="Show _sidebar" InputGestureText="Ctrl+B" IsCheckable="True" Tag="sidebar" Click="Cmd_Click" />
                         <MenuItem x:Name="CompactMenuItem" Header="_Compact rows" IsCheckable="True" Tag="density" Click="Cmd_Click" />
@@ -155,6 +156,14 @@
                                Foreground="{DynamicResource BilboWarn}" />
                     <Button x:Name="SyncButton" Style="{StaticResource BilboIcon}" Width="36" Height="36" Content="&#xE895;"
                             Tag="sync" Click="Cmd_Click" ToolTip="Synchronize panels (Ctrl+Y)" />
+                    <!-- Labelled, unlike its icon-only neighbours: a branch glyph alone doesn't say "Git" -->
+                    <Button x:Name="GitButton" Style="{StaticResource BilboFlat}" Height="36" Padding="10,0" FontSize="12"
+                            Tag="git" Click="Cmd_Click" ToolTip="Git pane (Ctrl+G)" Visibility="Collapsed">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock Style="{StaticResource Glyph}" Text="&#xE8D4;" Margin="0,0,6,0" />
+                            <TextBlock Text="Git" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Button>
                     <Button x:Name="PreviewButton" Style="{StaticResource BilboIcon}" Width="36" Height="36" Content="&#xE8A1;"
                             Tag="preview" Click="Cmd_Click" ToolTip="Preview pane (Ctrl+Q)" />
                     <Button x:Name="HiddenButton" Style="{StaticResource BilboIcon}" Width="36" Height="36" Content="&#xE890;"
@@ -266,6 +275,7 @@
             <c:FilePanel x:Name="RightPanel" Grid.Column="4" />
             <!-- Quick view: takes the inactive panel's place while open -->
             <c:PreviewPane x:Name="Preview" Grid.Column="4" Visibility="Collapsed" />
+            <c:GitPane x:Name="GitView" Grid.Column="4" Visibility="Collapsed" />
         </Grid>
     </DockPanel>
     <!-- Shortcuts & features guide: over everything, dims the window -->

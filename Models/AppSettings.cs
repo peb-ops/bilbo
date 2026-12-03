@@ -35,10 +35,21 @@ public sealed class AppSettings
     public bool InstantSearch { get; set; }
     /// <summary>The shortcuts & features guide was shown once (it opens by itself on first launch).</summary>
     public bool GuideShown { get; set; }
+    /// <summary>Git pane and commands; off by default so people who don't use git never see them.</summary>
+    public bool GitEnabled { get; set; }
+    /// <summary>The user's own buttons in the Git pane.</summary>
+    public List<GitButton> GitButtons { get; set; } = new();
     /// <summary>Old flat favorites list; migrated into <see cref="FavoriteTree"/> on first start.</summary>
     public List<string> Favorites { get; set; } = new();
     /// <summary>Favorites with folders for organizing them. Null until created.</summary>
     public System.Collections.ObjectModel.ObservableCollection<FavoriteNode>? FavoriteTree { get; set; }
+}
+
+/// <summary>A Git pane button: runs <c>git Arguments</c>; "{input}" in the arguments asks for a value first.</summary>
+public sealed class GitButton
+{
+    public string Label { get; set; } = "";
+    public string Arguments { get; set; } = "";
 }
 
 public sealed class PanelSettings
